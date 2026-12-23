@@ -160,6 +160,17 @@ async function syncDemoRoster(db) {
   const demos = await db.all('SELECT id, demo_key, email FROM users WHERE ' + DEMO_WHERE);
   if (!demos.length) return { present: false, added: 0, refreshed: 0 };
   const byKey = Object.fromEntries(demos.filter(d => d.demo_key).map(d => [d.demo_key, Number(d.id)]));
+  // Older demo rows may have lost their demo_key: recognise them by their reserved demo email instead,
+  // so their photos are refreshed too rather than a duplicate being inserted.
+  for (const d of demos) {
+    if (d.demo_key) continue;
+    const email = String(d.email || '').toLowerCase();
+    const key = email === String(VIEWER.email).toLowerCase() ? VIEWER.key : (email.match(/^([a-z0-9_-]+)@demo\.fumble\.app$/) || [])[1];
+    if (key && !byKey[key]) {
+      byKey[key] = Number(d.id);
+      await db.run('UPDATE users SET demo_key = ? WHERE id = ? AND ' + DEMO_WHERE, [key, d.id]);
+    }
+  }
   const hash = await hashPassword(DEMO_PASSWORD);
   let added = 0, refreshed = 0;
   const all = [VIEWER, ...PROFILES];
@@ -172,6 +183,8 @@ async function syncDemoRoster(db) {
     } else {
       await db.run('DELETE FROM photos WHERE user_id = ?', [id]);
       await addPhoto(db, id, p.key + '.jpg', 0);
+      // Keep seeded demo profiles on the gender in the seed data (e.g. newly introduced gender options).
+      if (p.gender) await db.run('UPDATE users SET gender = ? WHERE id = ? AND ' + DEMO_WHERE, [p.gender, id]);
       if (fs.existsSync(path.join(DEMO_DIR, p.key + '-2.jpg'))) await addPhoto(db, id, p.key + '-2.jpg', 1);
       refreshed++;
     }
@@ -191,18 +204,51 @@ async function syncDemoRoster(db) {
 function demoRosterVersion() {
   const h = crypto.createHash('sha256');
   for (const f of fs.readdirSync(DEMO_DIR).filter(f => f.endsWith('.jpg')).sort()) { h.update(f); h.update(fs.readFileSync(path.join(DEMO_DIR, f))); }
-  h.update(JSON.stringify([VIEWER, ...PROFILES].map(p => p.key)));
+  h.update(JSON.stringify([VIEWER, ...PROFILES].map(p => [p.key, p.gender])));
+  // Bumped to force one more full demo photo refresh (replaces any lingering cartoon / SVG demo photos).
+  h.update('demo-photo-refresh-v3-realistic');
   return h.digest('hex').slice(0, 16);
+}
+
+// Leftover automated smoke-test sign-ups: earlier mobile smoke runs were pointed at the live site and
+// created "Casey" accounts (smoke<timestamp>@example.com) that uploaded the OLD cartoon demo portraits
+// (robin.jpg, then leila.jpg). Those accounts are not seeded demo profiles, so the demo photo refresh
+// never touched them, and their cartoons kept showing up in Discover.
+// Fix, run once per deploy marker: give exactly those accounts the current realistic photo of the demo
+// profile the smoke test copied (1st photo robin.jpg, 2nd leila.jpg), and only when the stored photo is
+// still one of the old cartoon uploads (same byte size as uploaded; realistic uploads differ in size).
+// Accounts are never deleted and no other account is touched.
+const SMOKE_WHERE = "COALESCE(is_demo, 0) = 0 AND (lower(email) LIKE 'smoke%@example.com' OR lower(email) LIKE 'livecasey%@example.com')";
+// Byte sizes of the cartoon photos as stored after the smoke test's crop + compression.
+const SMOKE_CARTOON_SIZES = new Set([14801, 17676]);
+const SMOKE_FIX_KEY = 'smoke_cartoon_photo_fix';
+const SMOKE_FIX_VERSION = 'v1-realistic';
+async function replaceSmokeTestCartoons(db, { force = false } = {}) {
+  const row = await db.get('SELECT value FROM app_meta WHERE key = ?', [SMOKE_FIX_KEY]);
+  if (!force && row && row.value === SMOKE_FIX_VERSION) return { skipped: true, replaced: 0 };
+  const rows = await db.all('SELECT p.id, p.position, p.bytes, p.mime FROM photos p JOIN users u ON u.id = p.user_id WHERE ' + SMOKE_WHERE);
+  let replaced = 0;
+  for (const r of rows) {
+    if (r.mime === 'image/jpeg' && !SMOKE_CARTOON_SIZES.has(Number(r.bytes))) continue;
+    const file = Number(r.position) >= 1 ? 'leila.jpg' : 'robin.jpg';
+    const data = fs.readFileSync(path.join(DEMO_DIR, file));
+    await db.run('UPDATE photos SET mime = ?, bytes = ?, data = ?, created_at = ? WHERE id = ?', ['image/jpeg', data.length, data, now(), r.id]);
+    replaced++;
+  }
+  await db.run('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)', [SMOKE_FIX_KEY, SMOKE_FIX_VERSION]);
+  return { skipped: false, replaced };
 }
 
 // On startup: refresh demo photos / add missing demo profiles once per change of the demo files or roster.
 async function syncDemoRosterIfStale(db) {
   const v = demoRosterVersion();
   const row = await db.get("SELECT value FROM app_meta WHERE key = 'demo_roster_version'");
-  if (row && row.value === v) return { skipped: true };
+  // Even when the marker matches, re-run if any seeded demo photo is still an SVG / non-JPEG placeholder.
+  const stalePhoto = await db.get("SELECT COUNT(*) AS n FROM photos p JOIN users u ON u.id = p.user_id WHERE " + DEMO_WHERE + " AND p.mime <> 'image/jpeg'");
+  if (row && row.value === v && !(stalePhoto && stalePhoto.n > 0)) return { skipped: true };
   const r = await syncDemoRoster(db);
   await db.run("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('demo_roster_version', ?)", [v]);
   return r;
 }
 
-module.exports = { seed, seedIfEmpty, refreshDemoTraits, refreshDemoInterests, welcomeNewUser, demoStatus, clearDemo, syncDemoRoster, syncDemoRosterIfStale };
+module.exports = { replaceSmokeTestCartoons, seed, seedIfEmpty, refreshDemoTraits, refreshDemoInterests, welcomeNewUser, demoStatus, clearDemo, syncDemoRoster, syncDemoRosterIfStale };

@@ -432,11 +432,21 @@ textarea[data-prompt] { min-height: 64px; resize: vertical; }
 .ipactions { display: flex; gap: 10px; }
 .ipactions .btn { flex: 1; }
 
-/* ---------- Profile images: 4:3 everywhere, matching the profile setup photo tiles ---------- */
-.ph { aspect-ratio: 4 / 3; }
+/* ---------- Profile images: vertical portrait 3:4 (taller than wide) everywhere ---------- */
+.ph { aspect-ratio: 3 / 4; }
 .ph img { object-fit: cover; object-position: center 30%; }
-.cropframe { aspect-ratio: 4 / 3; width: min(100%, 360px); }
-.card .photo { flex: 0 0 auto; width: 100%; aspect-ratio: 4 / 3; }
+.cropframe { aspect-ratio: 3 / 4; width: min(100%, 300px); }
+.card .photo { flex: 0 0 auto; width: 100%; aspect-ratio: 3 / 4; }
 .card .photo img { object-fit: cover; object-position: center 30%; }
 .card .info { flex: 1 1 auto; max-height: none; min-height: 0; }
-.photostrip img { width: 140px; height: 105px; aspect-ratio: 4 / 3; object-position: center 30%; }
+.photostrip img { width: 105px; height: 140px; aspect-ratio: 3 / 4; object-position: center 30%; }
+.interestperson img { width: 63px; height: 84px; aspect-ratio: 3 / 4; }
+
+/* ---------- Prompts editor & "Looking for:" preferences ---------- */
+.prompthead { margin: 22px 0 0; }
+.req { color: var(--clay, #b4472f); font-weight: 600; font-size: .85em; }
+.hint-inline { font-weight: 400; color: var(--ink-2); font-size: .85em; }
+select.promptq { display: block; width: 100%; box-sizing: border-box; margin: 6px 0 6px; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line-strong); background: var(--surface); font-size: 16px; }
+fieldset.lookingfor { border: 1px solid var(--line-strong); border-radius: 18px; padding: 6px 14px 14px; margin: 18px 0 4px; }
+fieldset.lookingfor legend { font-weight: 700; font-size: 1.05em; padding: 0 6px; color: var(--teal); }
+fieldset.lookingfor label:first-of-type { margin-top: 6px; }

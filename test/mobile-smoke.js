@@ -63,7 +63,7 @@ async function flow(browser, url, label, shots) {
       const f = document.getElementById('cropframe'); const b = f.getBoundingClientRect();
       return { ratio: b.width / b.height, ta: getComputedStyle(f).touchAction, min: document.getElementById('cropzoom').min, max: document.getElementById('cropzoom').max, inView: b.left >= 0 && b.right <= document.documentElement.clientWidth };
     });
-    check(label + ': crop frame is 4:3 landscape (' + geo.ratio.toFixed(3) + '), touch-action none (' + geo.ta + '), zoom 1–3×, fits screen', Math.abs(geo.ratio - 4 / 3) < 0.03 && geo.ta === 'none' && geo.min === '1' && geo.max === '3' && geo.inView);
+    check(label + ': crop frame is 3:4 portrait (' + geo.ratio.toFixed(3) + '), touch-action none (' + geo.ta + '), zoom 1–3×, fits screen', Math.abs(geo.ratio - 3 / 4) < 0.03 && geo.ta === 'none' && geo.min === '1' && geo.max === '3' && geo.inView);
     return true;
   };
   const input = await page.$('#photofile');
@@ -106,7 +106,7 @@ async function flow(browser, url, label, shots) {
   const picked = await page.$$eval('#interestpicker .chip[aria-pressed="true"]', els => els.map(e => e.textContent.replace(/\s*×$/, '').trim()));
   check('profile: interests picked + custom added once (' + picked.join(', ') + ')', JSON.stringify(picked) === JSON.stringify(['Film & cinema', 'Books', 'pottery classes']) && !!(await page.$('#profileform')));
   const tile = await page.$eval('#photos .ph[data-id]', el => { const b = el.getBoundingClientRect(); return b.width / b.height; });
-  check('profile setup: photo tiles are 4:3 (' + tile.toFixed(3) + ')', Math.abs(tile - 4 / 3) < 0.03);
+  check('profile setup: photo tiles are 3:4 portrait (' + tile.toFixed(3) + ')', Math.abs(tile - 3 / 4) < 0.03);
   if (shots) await page.screenshot({ path: path.join(OUT, shots + '-profile.png'), fullPage: true });
   await page.click('#profileform button[type=submit]');
   await page.waitForSelector('#prefsform');
@@ -160,7 +160,7 @@ async function flow(browser, url, label, shots) {
     return { interests: [...card.querySelectorAll('.interest[data-interest]')].map(b => b.textContent), previewBadges: card.querySelectorAll('.previewbadges').length, ratio: ph.width / ph.height, id: card.dataset.id };
   });
   check('discover: card shows interest bubbles (' + (dc && dc.interests.join(', ')) + ')', !!dc && dc.interests.length > 0);
-  check('discover: card photo is 4:3 (' + (dc && dc.ratio.toFixed(3)) + ')', !!dc && Math.abs(dc.ratio - 4 / 3) < 0.03);
+  check('discover: card photo is 3:4 portrait (' + (dc && dc.ratio.toFixed(3)) + ')', !!dc && Math.abs(dc.ratio - 3 / 4) < 0.03);
   if (dc && dc.interests.length) {
     const tag = dc.interests[0];
     await page.click('.deck .card.top .interest[data-interest]');
@@ -179,7 +179,7 @@ async function flow(browser, url, label, shots) {
       await page.click('#interestsheet .interestperson');
       await page.waitForSelector('.interestprofile .card', { timeout: 5000 }).catch(() => {});
       const ip = await page.evaluate(() => { const o = document.querySelector('.interestprofile'); if (!o) return null; const ph = o.querySelector('.photo').getBoundingClientRect(); return { name: o.querySelector('.card .name').textContent.trim(), action: !!(o.querySelector('#iplike') || o.querySelector('#ipchat')), ratio: ph.width / ph.height, interests: o.querySelectorAll('.interest').length }; });
-      check('interest sheet: tapping a person shows their full card with an action (' + (ip && ip.name) + '), 4:3 photo (' + (ip && ip.ratio.toFixed(3)) + ')', !!ip && ip.action && Math.abs(ip.ratio - 4 / 3) < 0.03);
+      check('interest sheet: tapping a person shows their full card with an action (' + (ip && ip.name) + '), 3:4 portrait photo (' + (ip && ip.ratio.toFixed(3)) + ')', !!ip && ip.action && Math.abs(ip.ratio - 3 / 4) < 0.03);
       if (ip) { await page.click('.interestprofile #ipclose'); await sleep(150); }
     }
     if (await page.$('#interestclose')) { await page.click('#interestclose'); await sleep(150); }
@@ -200,7 +200,7 @@ async function flow(browser, url, label, shots) {
   const pv2 = await page.evaluate(() => { const o = document.getElementById('profilepreview'); if (!o) return null; const ph = o.querySelector('.photo').getBoundingClientRect(); return { interests: [...o.querySelectorAll('.interest[data-interest]')].map(b => b.textContent), ratio: ph.width / ph.height, badges: [...o.querySelectorAll('.badges .badge')].map(b => b.textContent) }; });
   check('preview: saved interests show as bubbles (' + (pv2 && pv2.interests.join(', ')) + ')', !!pv2 && JSON.stringify(pv2.interests) === JSON.stringify(['Books', 'Film & cinema', 'pottery classes']));
   check('preview: no duplicate gender / looking-for bubbles (' + (pv2 && pv2.badges.join(', ')) + ')', !!pv2 && !pv2.badges.some(b => /^(Woman|Man|Non-binary)$/.test(b.trim()) || /^Looking for:/.test(b.trim())));
-  check('preview: photo is 4:3 (' + (pv2 && pv2.ratio.toFixed(3)) + ')', !!pv2 && Math.abs(pv2.ratio - 4 / 3) < 0.03);
+  check('preview: photo is 3:4 portrait (' + (pv2 && pv2.ratio.toFixed(3)) + ')', !!pv2 && Math.abs(pv2.ratio - 3 / 4) < 0.03);
   check('preview: modal shows own card (' + (pv && pv.name) + ') with bio, no Report / Pass / Like, Close button', !!pv && /^Casey/.test(pv.name) && pv.bio && !pv.report && !pv.actions && pv.close);
   if (pv && pv.photos > 1) {
     await page.click('#profilepreview .tap.next');

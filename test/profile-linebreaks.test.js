@@ -71,7 +71,7 @@ test('bio and prompt line breaks round-trip through PUT /api/me, GET /api/me and
 });
 
 test('shared validation keeps newlines and never turns them into spaces', () => {
-  const v = S.validateProfile({ bio: 'a\r\nb\rc', prompts: { real: 'x\r\ny' } }, {}).value;
+  const v = S.validateProfile({ bio: 'a\r\nb\rc', prompts: { done: 'd', real: 'x\r\ny' } }, {}).value;
   assert.equal(v.bio, 'a\nb\nc');
   assert.equal(JSON.parse(v.prompts).real, 'x\ny');
 });
@@ -82,6 +82,6 @@ test('profile bio and prompt answers render with preserved line breaks, still HT
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
   assert.match(js, /<p class="bio">' \+ esc\(c\.bio\)/);
   assert.match(js, /<div class="a">' \+ esc\(v\)/);
-  assert.match(js, /<textarea id="pp_' \+ p\.id/);
+  assert.match(js, /<textarea id="pp_' \+ MANDATORY_PROMPT/);
   assert.match(js, /<p class="bio">' \+ esc\(u\.bio\)/);
 });

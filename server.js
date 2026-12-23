@@ -2,7 +2,7 @@
 const config = require('./src/config');
 const { openDb } = require('./src/db');
 const { createApp } = require('./src/app');
-const { seedIfEmpty, refreshDemoTraits, refreshDemoInterests, syncDemoRosterIfStale } = require('./src/seed');
+const { seedIfEmpty, refreshDemoTraits, refreshDemoInterests, syncDemoRosterIfStale, replaceSmokeTestCartoons } = require('./src/seed');
 
 (async () => {
   const db = await openDb();
@@ -12,6 +12,8 @@ const { seedIfEmpty, refreshDemoTraits, refreshDemoInterests, syncDemoRosterIfSt
   await refreshDemoInterests(db).catch(e => console.error('demo interests refresh failed:', e && e.message));
   // Refresh demo photos and add newly introduced demo profiles (once per change; never touches real accounts).
   await syncDemoRosterIfStale(db).catch(e => console.error('demo roster sync failed:', e && e.message));
+  // Replace cartoon photos left on leftover smoke-test accounts on the live database (once; never deletes accounts).
+  await replaceSmokeTestCartoons(db).catch(e => console.error('smoke-test photo fix failed:', e && e.message));
   if (config.autoSeed) {
     const r = await seedIfEmpty(db);
     if (r.seeded) console.log(`Seeded ${r.count} demo profiles (demo login: ${r.demoEmail} / ${r.demoPassword})`);

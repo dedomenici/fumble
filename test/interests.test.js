@@ -181,7 +181,7 @@ test('GET /api/interests/profiles: case-insensitive match, nearest first, exclud
   assert.ok(d.data.profiles.some(p => p.matched && p.matchId), 'matched demo profiles carry their match id');
 });
 
-test('UI: interest bubbles on cards, picker with custom input, no duplicate gender / looking-for bubbles, 4:3 images', () => {
+test('UI: interest bubbles on cards, picker with custom input, no duplicate gender / looking-for bubbles, 3:4 portrait images', () => {
   const root = path.join(__dirname, '..');
   const js = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
   const css = fs.readFileSync(path.join(root, 'public/css/app.css'), 'utf8');
@@ -193,9 +193,9 @@ test('UI: interest bubbles on cards, picker with custom input, no duplicate gend
   assert.match(js, /api\.interestProfiles\(/);
   assert.doesNotMatch(js, /previewbadges/);
   assert.doesNotMatch(js, /badges\.push\('Looking for: '/);
-  assert.match(js, /const CROP_RATIO = 4 \/ 3/);
-  assert.match(css, /\.ph \{ aspect-ratio: 4 \/ 3; \}/);
-  assert.match(css, /\.cropframe \{ aspect-ratio: 4 \/ 3/);
-  assert.match(css, /\.card \.photo \{ flex: 0 0 auto; width: 100%; aspect-ratio: 4 \/ 3; \}/);
+  assert.match(js, /const CROP_RATIO = 3 \/ 4/);
+  assert.match(css, /\.ph \{ aspect-ratio: 3 \/ 4; \}/);
+  assert.match(css, /\.cropframe \{ aspect-ratio: 3 \/ 4/);
+  assert.match(css, /\.card \.photo \{ flex: 0 0 auto; width: 100%; aspect-ratio: 3 \/ 4; \}/);
   for (const f of ['public/js/api.js', 'public/js/local-api.js']) assert.match(fs.readFileSync(path.join(root, f), 'utf8'), /interestProfiles/, f);
 });

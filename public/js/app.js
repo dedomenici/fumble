@@ -20,6 +20,19 @@
   let toastT;
   function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
   const promptLabel = id => (O.prompts.find(p => p.id === id) || { label: id }).label;
+  const MANDATORY_PROMPT = O.mandatoryPrompt || 'done';
+  const SH = window.FUMBLE_SHARED;
+  // Prompt answers in display order: the mandatory prompt 1 first, then prompts 2 & 3 as arranged.
+  const promptEntries = prompts => SH.promptEntries(prompts || {});
+  const genderLabel = id => ((O.genders || []).find(g => g.id === id) || { label: id }).label;
+  // Saved "interested in" values (incl. legacy women / men) -> chips in the "Looking for: gender types" picker.
+  function genderPrefSelection(list) {
+    const legacy = { women: 'woman', men: 'man' };
+    const arr = (Array.isArray(list) ? list : []).map(x => legacy[x] || x);
+    return !arr.length || arr.includes('everyone') ? ['everyone'] : arr;
+  }
+  // Saved pref_children ('any' | 'yes' | 'no') -> With / Without children chips (any = both).
+  const childrenPrefSelection = pc => (pc === 'yes' ? ['yes'] : pc === 'no' ? ['no'] : ['yes', 'no']);
   const lookingLabel = id => (O.lookingFor.find(p => p.id === id) || { label: id }).label;
   const relType = id => (O.relationshipTypes || []).find(p => p.id === id);
   const relLabel = id => (relType(id) || { label: id }).short || relType(id).label;
@@ -194,7 +207,7 @@
     drawDeck();
   }
   function cardHtml(c, behind, preview) {
-    const prompts = Object.entries(c.prompts || {}).slice(0, 3).map(([k, v]) => '<div class="prompt"><div class="q">' + esc(promptLabel(k)) + '</div><div class="a">' + esc(v) + '</div></div>').join('');
+    const prompts = promptEntries(c.prompts).slice(0, 3).map(([k, v]) => '<div class="prompt"><div class="q">' + esc(promptLabel(k)) + '</div><div class="a">' + esc(v) + '</div></div>').join('');
     const dots = c.photos.length > 1 ? '<div class="dots">' + c.photos.map((_, i) => '<i class="' + (i === 0 ? 'on' : '') + '"></i>').join('') + '</div>' : '';
     const dist = c.distanceKm != null ? ' · ' + (c.distanceKm < 1 ? 'under 1' : c.distanceKm) + ' km away' : '';
     const lf = (c.lookingFor || []).length ? '<div class="meta">Looking for: ' + esc(c.lookingFor.map(lookingLabel).join(', ')) + '</div>' : '';
@@ -699,7 +712,7 @@ $('#previewclose', o).focus();
   }
 
   // ---------- zoom & crop (new uploads and re-framing existing photos) ----------
-  const CROP_RATIO = 4 / 3; // landscape 4:3, the same format as the profile setup photo tiles and profile cards
+  const CROP_RATIO = 3 / 4; // vertical portrait 3:4, the same format as the profile setup photo tiles and profile cards
   // Opens the crop editor for a File/Blob. Resolves with the cropped JPEG File, or null if cancelled.
   function openCropModal(file, { title = 'Zoom & crop', saveLabel = 'Save photo' } = {}) {
     return new Promise(async resolve => {
@@ -871,6 +884,51 @@ $('#previewclose', o).focus();
     input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
   }
 
+  // Prompt editor: prompt 1 is fixed and required; prompts 2 & 3 each have a question picker.
+  function promptEditorHtml(saved) {
+    const entries = promptEntries(saved);
+    const doneAns = (entries.find(([k]) => k === MANDATORY_PROMPT) || [])[1] || '';
+    const others = entries.filter(([k]) => k !== MANDATORY_PROMPT);
+    const choices = O.prompts.filter(p => p.id !== MANDATORY_PROMPT);
+    const defaults = O.defaultPromptChoices || ['sunday', 'real'];
+    const slots = [0, 1].map(i => others[i] ? { q: others[i][0], a: others[i][1] } : { q: '', a: '' });
+    // Fill unused pickers with defaults (or the first unused question), never repeating a question.
+    const used = new Set(slots.map(x => x.q).filter(Boolean));
+    slots.forEach((sl, i) => {
+      if (sl.q) return;
+      const pick = [defaults[i], ...choices.map(c => c.id)].find(id => id && !used.has(id) && choices.some(c => c.id === id));
+      sl.q = pick || choices[0].id; used.add(sl.q);
+    });
+    const select = (n, sl) => '<select class="promptq" id="pq' + n + '" data-promptslot="' + n + '" aria-label="Question for prompt ' + n + '">' +
+      choices.map(c => '<option value="' + esc(c.id) + '"' + (c.id === sl.q ? ' selected' : '') + '>' + esc(c.label) + '</option>').join('') + '</select>';
+    return '<h3 class="prompthead">Prompts</h3>' +
+      '<label for="pp_' + MANDATORY_PROMPT + '">1. ' + esc(promptLabel(MANDATORY_PROMPT)) + ' <span class="req">(required)</span></label>' +
+      '<textarea id="pp_' + MANDATORY_PROMPT + '" rows="2" maxlength="300" data-prompt="' + MANDATORY_PROMPT + '" required aria-required="true" placeholder="Be honest. This is the whole point of Fumble.">' + esc(doneAns) + '</textarea>' +
+      [2, 3].map((n, i) => '<label for="pq' + n + '">Prompt ' + n + ' <span class="hint-inline">(optional, pick a question)</span></label>' + select(n, slots[i]) +
+        '<textarea id="pp_slot' + n + '" rows="2" maxlength="300" data-promptslotanswer="' + n + '" aria-label="Answer for prompt ' + n + '" placeholder="Your answer">' + esc(slots[i].a) + '</textarea>').join('');
+  }
+  function bindPromptEditor() {
+    const sels = $$('select[data-promptslot]');
+    sels.forEach(sel => {
+      sel.dataset.prev = sel.value;
+      sel.onchange = () => {
+        const other = sels.find(x => x !== sel);
+        if (other && other.value === sel.value) { other.value = sel.dataset.prev; other.dataset.prev = other.value; }
+        sel.dataset.prev = sel.value;
+      };
+    });
+  }
+  function collectPrompts() {
+    const prompts = {};
+    const done = $('#pp_' + MANDATORY_PROMPT);
+    prompts[MANDATORY_PROMPT] = done ? done.value : '';
+    $$('select[data-promptslot]').forEach(sel => {
+      const ta = $('[data-promptslotanswer="' + sel.dataset.promptslot + '"]');
+      if (ta && ta.value.trim() && prompts[sel.value] === undefined) prompts[sel.value] = ta.value;
+    });
+    return prompts;
+  }
+
   async function renderProfile(msg) {
     const onboarding = state.onboarding;
     shell(topBar(onboarding ? '' : '<button class="iconbtn" id="logout">Log out</button>') +
@@ -892,7 +950,7 @@ $('#previewclose', o).focus();
       '<div class="interestadd"><input type="text" id="interestinput" maxlength="32" placeholder="Add your own interest" aria-label="Add your own interest" autocomplete="off"><button type="button" class="btn small" id="interestaddbtn">Add</button></div>' +
       '<div class="error" id="interesterror" role="alert" hidden></div>' +
       '<label for="pbio">About you</label><textarea id="pbio" maxlength="600" placeholder="A few honest sentences. No need to be clever.">' + esc(me.bio || '') + '</textarea>' +
-      O.prompts.map(p => '<label for="pp_' + p.id + '">' + esc(p.label) + '</label><textarea id="pp_' + p.id + '" rows="2" maxlength="300" data-prompt="' + p.id + '">' + esc((me.prompts || {})[p.id] || '') + '</textarea>').join('') +
+      promptEditorHtml(me.prompts) +
       (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') +
       '<div style="margin-top:20px"><button class="btn primary block" type="submit">' + (onboarding ? 'Save and set preferences' : 'Save profile') + '</button></div>' +
       '</form>' +
@@ -900,6 +958,7 @@ $('#previewclose', o).focus();
       settingsHtml(), { nav: !onboarding });
     bindChips(root);
     bindInterestPicker();
+    bindPromptEditor();
     drawPhotos();
     if ($('#logout')) $('#logout').onclick = async () => { await api.logout(); me = null; state.onboarding = false; renderWelcome(); };
     if ($('#goprefs')) $('#goprefs').onclick = () => go('prefs');
@@ -920,8 +979,8 @@ $('#previewclose', o).focus();
     };
     $('#profileform').onsubmit = async e => {
       e.preventDefault();
-      const prompts = {};
-      $$('[data-prompt]').forEach(i => { if (i.value.trim()) prompts[i.dataset.prompt] = i.value; });
+      const prompts = collectPrompts();
+      if (!prompts[MANDATORY_PROMPT].trim()) { renderProfile('Please answer prompt 1, “' + promptLabel(MANDATORY_PROMPT) + '”. It’s required.'); const t = $('#pp_' + MANDATORY_PROMPT); if (t) t.focus(); return; }
       try {
         const r = await api.updateProfile({ displayName: $('#pname').value, birthdate: $('#pdob').value || undefined, gender: chipValues('gender')[0] || '', city: $('#pcity').value, bio: $('#pbio').value, prompts, hasChildren: chipValues('children')[0] || '', relationshipTypes: chipValues('reltypes'), interests: interestDraft.slice() });
         me = r.user; toast('Profile saved.');
@@ -979,17 +1038,22 @@ $('#previewclose', o).focus();
     if ($('#resetlocal')) $('#resetlocal').onclick = async () => { if (confirm('Reset the local preview? This clears accounts, swipes and chats saved in this browser.')) { await api.resetLocal(); me = null; renderWelcome(); } };
   }
 
+  // With + Without (or neither) = no preference.
+  const childrenPrefValue = vals => (vals.includes('yes') && !vals.includes('no')) ? 'yes' : (vals.includes('no') && !vals.includes('yes')) ? 'no' : 'any';
+
   // ---------- preferences ----------
   async function renderPrefs(msg) {
     const p = me.prefs || O.defaultPrefs;
     shell(topBar() + '<h2 class="section-title">Preferences</h2>' +
       '<form id="prefsform" novalidate>' +
-      '<label>Interested in</label>' + chipsHtml('interested', O.interestedIn, p.interestedIn || ['everyone'], true) +
+      '<fieldset class="lookingfor"><legend>Looking for:</legend>' +
+      '<label>Gender types</label>' + chipsHtml('interested', O.genderPrefs, genderPrefSelection(p.interestedIn), true) + '<div class="hint">Pick any that fit, or choose Everyone (or leave all unselected) to see everyone.</div>' +
+      '<label>Relationship types</label>' + chipsHtml('prefrel', O.relationshipTypes, me.prefRelationshipTypes || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
+      '<label>Children</label>' + chipsHtml('prefchildren', O.childrenLookingFor, childrenPrefSelection(me.prefChildren || 'any'), true) + '<div class="hint">Pick With children, Without children, or both for no preference.</div>' +
+      '</fieldset>' +
       '<label for="agemin">Age range: <span id="agelabel">' + p.ageMin + ' – ' + p.ageMax + '</span></label>' +
       '<div class="range-row"><span>18</span><input id="agemin" type="range" min="18" max="99" value="' + p.ageMin + '" aria-label="Minimum age"><input id="agemax" type="range" min="18" max="99" value="' + p.ageMax + '" aria-label="Maximum age"><span>99</span></div>' +
-      '<label>Looking for</label>' + chipsHtml('looking', O.lookingFor, p.lookingFor || [], true) + '<div class="hint">Leave empty to see everyone.</div>' +
-      '<label>Children</label>' + chipsHtml('prefchildren', O.childrenPrefs, [me.prefChildren || 'any'], false) +
-      '<label>Seeking relationship types</label>' + chipsHtml('prefrel', O.relationshipTypes, me.prefRelationshipTypes || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
+      '<label>What I hope to find</label>' + chipsHtml('looking', O.lookingFor, p.lookingFor || [], true) + '<div class="hint">Leave empty to see everyone.</div>' +
       '<label>Distance</label>' + chipsHtml('distance', O.distances.map(d => ({ id: d.km, label: d.label })), [p.maxDistanceKm || 0], false) +
       (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') +
       '<div style="margin-top:22px"><button class="btn primary block" type="submit">' + (state.onboarding ? 'Save and start looking' : 'Save preferences') + '</button></div>' +
@@ -1007,7 +1071,7 @@ $('#previewclose', o).focus();
       e.preventDefault();
       const a = +$('#agemin').value, b = +$('#agemax').value;
       try {
-        const r = await api.updatePreferences({ interestedIn: chipValues('interested'), ageMin: Math.min(a, b), ageMax: Math.max(a, b), lookingFor: chipValues('looking'), maxDistanceKm: Number(chipValues('distance')[0] || 0), prefChildren: chipValues('prefchildren')[0] || 'any', prefRelationshipTypes: chipValues('prefrel') });
+        const r = await api.updatePreferences({ interestedIn: chipValues('interested').length ? chipValues('interested') : ['everyone'], ageMin: Math.min(a, b), ageMax: Math.max(a, b), lookingFor: chipValues('looking'), maxDistanceKm: Number(chipValues('distance')[0] || 0), prefChildren: childrenPrefValue(chipValues('prefchildren')), prefRelationshipTypes: chipValues('prefrel') });
         me.prefs = r.prefs;
         if (r.prefChildren !== undefined) me.prefChildren = r.prefChildren;
         if (r.prefRelationshipTypes !== undefined) me.prefRelationshipTypes = r.prefRelationshipTypes; toast('Preferences saved.');
@@ -1268,11 +1332,11 @@ $('#previewclose', o).focus();
     const u = d.user;
     const box = $('#moddetail'); if (!box) return;
     const prefs = u.preferences || {};
-    const prompts = Object.entries(u.prompts || {}).map(([k, v]) => '<div class="prompt"><div class="q">' + esc(promptLabel(k)) + '</div><div class="a">' + esc(v) + '</div></div>').join('');
+    const prompts = promptEntries(u.prompts).map(([k, v]) => '<div class="prompt"><div class="q">' + esc(promptLabel(k)) + '</div><div class="a">' + esc(v) + '</div></div>').join('');
     box.innerHTML = '<h2 class="section-title">' + esc(u.name || '(no name)') + (u.isAdmin ? ' <span class="pill">Admin</span>' : '') + '</h2>' +
       '<div class="photostrip">' + (u.photos.length ? u.photos.map(p => '<img src="' + esc(p.url) + '" alt="Photo of ' + esc(u.name) + '">').join('') : '<p class="hint">No photos.</p>') + '</div>' +
       '<dl class="kv"><dt>Email</dt><dd>' + esc(u.email) + '</dd><dt>Age</dt><dd>' + esc(u.age == null ? '—' : u.age) + '</dd><dt>Location</dt><dd>' + esc(u.location || '—') + '</dd>' +
-      '<dt>Gender</dt><dd>' + esc(u.gender || '—') + '</dd><dt>Invited by</dt><dd>' + esc(u.invitedByName || '—') + '</dd><dt>Joined</dt><dd>' + esc(fmtDate(u.createdAt)) + '</dd>' +
+      '<dt>Gender</dt><dd>' + esc(u.gender ? genderLabel(u.gender) : '—') + '</dd><dt>Invited by</dt><dd>' + esc(u.invitedByName || '—') + '</dd><dt>Joined</dt><dd>' + esc(fmtDate(u.createdAt)) + '</dd>' +
       '<dt>Matches</dt><dd>' + u.matchCount + '</dd><dt>Messages sent</dt><dd>' + u.messageCount + '</dd><dt>Invited</dt><dd>' + u.invitedCount + ' people</dd>' +
       '<dt>Invites</dt><dd>' + (u.invitesUnlimited ? 'Unlimited (admin)' : esc(u.invitesRemaining) + ' of ' + esc(u.inviteQuota) + ' left') + '</dd><dt>Suspended</dt><dd>' + (u.suspended ? 'Yes' : 'No') + '</dd></dl>' +
       (u.bio ? '<h3>Bio</h3><p class="bio">' + esc(u.bio) + '</p>' : '') + prompts +

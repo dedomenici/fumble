@@ -4,7 +4,8 @@
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./options.js'));
   else root.FUMBLE_SHARED = factory(root.FUMBLE_OPTIONS);
 })(typeof self !== 'undefined' ? self : this, function (O) {
-  const GENDER_TO_INTEREST = { woman: 'women', man: 'men', nonbinary: 'nonbinary' };
+  // Legacy "interested in" values -> the gender ids they cover (kept so older saved preferences keep working).
+  const LEGACY_INTEREST = { women: ['woman'], men: ['man'], nonbinary: ['nonbinary'] };
   const ids = list => list.map(x => x.id);
 
   function ageFrom(birthdate, now = new Date()) {
@@ -87,9 +88,9 @@
     }
     if (b.bio !== undefined) out.bio = multiline(b.bio, 600);
     if (b.prompts !== undefined) {
-      const p = {};
-      for (const def of O.prompts) if (b.prompts && b.prompts[def.id]) { const t = multiline(b.prompts[def.id], 300); if (t) p[def.id] = t; }
-      out.prompts = JSON.stringify(p);
+      const r = validatePrompts(b.prompts);
+      if (r.error) return r;
+      out.prompts = JSON.stringify(r.value);
     }
     return { value: out };
   }
@@ -218,6 +219,54 @@
   }
   const hasInterest = (raw, tag) => { const k = interestKey(tag); return !!k && parseInterests(raw).some(x => interestKey(x) === k); };
 
+  // ---------- Prompts ----------
+  // Prompt 1 is always the mandatory "What I'm done with on dating apps"; prompts 2 & 3 are chosen
+  // from the question list. Stored as a JSON object { promptId: answer } with prompt 1 first, then
+  // prompts 2 & 3 in the order the person arranged them (object key order is preserved).
+  const MANDATORY_PROMPT = O.mandatoryPrompt || 'done';
+  const promptIds = () => ids(O.prompts || []);
+  const promptLabelOf = id => ((O.prompts || []).find(p => p.id === id) || { label: id }).label;
+  // Stored prompts (JSON text, object, or array of { prompt|id|question, answer }) -> ordered [[id, answer], ...]
+  // with the mandatory prompt first.
+  function promptEntries(raw) {
+    let a = raw;
+    if (typeof raw === 'string') { try { a = JSON.parse(raw || '{}'); } catch { a = {}; } }
+    let pairs = [];
+    if (Array.isArray(a)) pairs = a.filter(x => x && typeof x === 'object').map(x => [x.id || x.prompt || x.question, x.answer]);
+    else if (a && typeof a === 'object') pairs = Object.entries(a);
+    pairs = pairs.filter(([k, v]) => typeof k === 'string' && promptIds().includes(k) && typeof v === 'string' && v.trim());
+    const seen = new Set();
+    pairs = pairs.filter(([k]) => (seen.has(k) ? false : (seen.add(k), true)));
+    return pairs.filter(([k]) => k === MANDATORY_PROMPT).concat(pairs.filter(([k]) => k !== MANDATORY_PROMPT));
+  }
+  // Validate prompts from a profile save. Prompt 1's answer must not be blank.
+  function validatePrompts(raw) {
+    let a = raw;
+    if (typeof raw === 'string') { try { a = JSON.parse(raw); } catch { return fail('Please send prompts in the right format.'); } }
+    if (a == null) a = {};
+    if (typeof a !== 'object') return fail('Please send prompts in the right format.');
+    let pairs;
+    if (Array.isArray(a)) {
+      pairs = [];
+      for (const x of a) {
+        if (!x || typeof x !== 'object') return fail('Please send prompts in the right format.');
+        pairs.push([x.id || x.prompt || x.question, x.answer]);
+      }
+    } else pairs = Object.entries(a);
+    const known = promptIds();
+    const out = {};
+    for (const [k, v] of pairs) {
+      if (typeof k !== 'string' || !known.includes(k)) return fail('Please pick prompt questions from the list.');
+      if (v != null && typeof v !== 'string') return fail('Prompt answers need to be text.');
+      const t = multiline(v, 300);
+      if (t && out[k] === undefined) out[k] = t;
+    }
+    if (!out[MANDATORY_PROMPT]) return fail('Please answer prompt 1, \u201c' + promptLabelOf(MANDATORY_PROMPT) + '\u201d. It\u2019s required.');
+    const ordered = { [MANDATORY_PROMPT]: out[MANDATORY_PROMPT] };
+    for (const [k, v] of Object.entries(out)) if (k !== MANDATORY_PROMPT) ordered[k] = v;
+    return { value: ordered };
+  }
+
   function parsePrefs(raw) {
     let p = {};
     try { p = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {}); } catch {}
@@ -228,9 +277,12 @@
     const out = {};
     if (b.interestedIn !== undefined) {
       const arr = Array.isArray(b.interestedIn) ? b.interestedIn : [b.interestedIn];
-      const clean = [...new Set(arr.filter(x => ids(O.interestedIn).includes(x)))];
-      if (!clean.length) return fail('Pick who you are interested in.');
-      out.interestedIn = clean.includes('everyone') ? ['everyone'] : clean;
+      const allowed = new Set([...ids(O.interestedIn), ...ids(O.genderPrefs || []), ...ids(O.genders)]);
+      const given = arr.filter(x => x !== '' && x != null);
+      const clean = [...new Set(given.filter(x => typeof x === 'string' && allowed.has(x)))];
+      // Nothing selected (or Everyone) = open to everyone.
+      if (given.length && !clean.length) return fail('Pick who you are interested in.');
+      out.interestedIn = !clean.length || clean.includes('everyone') ? ['everyone'] : clean;
     }
     if (b.ageMin !== undefined || b.ageMax !== undefined) {
       const min = Math.round(Number(b.ageMin)), max = Math.round(Number(b.ageMax));
@@ -249,8 +301,13 @@
     return { value: out };
   }
 
-  const interestedInGender = (prefs, gender) =>
-    prefs.interestedIn.includes('everyone') || prefs.interestedIn.includes(GENDER_TO_INTEREST[gender]);
+  // Gender preference entries: new-style gender ids match exactly; legacy women / men / nonbinary
+  // keep matching the genders they always matched. Empty or Everyone = anyone.
+  const interestedInGender = (prefs, gender) => {
+    const list = Array.isArray(prefs.interestedIn) ? prefs.interestedIn : [];
+    if (!list.length || list.includes('everyone')) return true;
+    return list.some(x => x === gender || (LEGACY_INTEREST[x] || []).includes(gender));
+  };
 
   // Does candidate c belong in viewer v's deck? Mutual on gender interest and age range,
   // one-way on distance (the viewer's own distance preference) and looking-for overlap.
@@ -274,5 +331,5 @@
     return !!(u.display_name && u.birthdate && u.gender && photoCount > 0);
   }
 
-  return { ageFrom, locate, distanceKm, validateSignup, validateProfile, validatePrefs, parsePrefs, compatible, profileComplete, parseRelTypes, hasChildrenOf, prefChildrenOf, validateProfileExtras, validatePrefExtras, matchesExtras, cleanInterest, interestKey, parseInterests, validateInterests, hasInterest };
+  return { ageFrom, locate, distanceKm, validateSignup, validateProfile, validatePrefs, parsePrefs, compatible, profileComplete, promptEntries, validatePrompts, MANDATORY_PROMPT, parseRelTypes, hasChildrenOf, prefChildrenOf, validateProfileExtras, validatePrefExtras, matchesExtras, cleanInterest, interestKey, parseInterests, validateInterests, hasInterest };
 });

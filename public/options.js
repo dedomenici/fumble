@@ -5,16 +5,52 @@
   else root.FUMBLE_OPTIONS = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
   return {
+    // Gender identities. Existing ids (woman, man, nonbinary) are unchanged so saved profiles keep working.
     genders: [
       { id: 'woman', label: 'Woman' },
       { id: 'man', label: 'Man' },
       { id: 'nonbinary', label: 'Non-binary' },
+      { id: 'spectrasexual', label: 'Spectrasexual' },
+      { id: 'trans_woman', label: 'Trans woman' },
+      { id: 'trans_man', label: 'Trans man' },
+      { id: 'genderqueer', label: 'Genderqueer' },
+      { id: 'genderfluid', label: 'Genderfluid' },
+      { id: 'agender', label: 'Agender' },
+      { id: 'bigender', label: 'Bigender' },
+      { id: 'two_spirit', label: 'Two-Spirit' },
+      { id: 'intersex', label: 'Intersex' },
+      { id: 'questioning', label: 'Questioning' },
+      { id: 'prefer_not_to_say', label: 'Prefer not to say' },
     ],
+    // Legacy "interested in" values saved by earlier versions (still accepted and matched).
     interestedIn: [
       { id: 'women', label: 'Women' },
       { id: 'men', label: 'Men' },
       { id: 'nonbinary', label: 'Non-binary people' },
       { id: 'everyone', label: 'Everyone' },
+    ],
+    // "Looking for:" -> Gender types: the expanded gender list plus Everyone.
+    genderPrefs: [
+      { id: 'everyone', label: 'Everyone' },
+      { id: 'woman', label: 'Woman' },
+      { id: 'man', label: 'Man' },
+      { id: 'nonbinary', label: 'Non-binary' },
+      { id: 'spectrasexual', label: 'Spectrasexual' },
+      { id: 'trans_woman', label: 'Trans woman' },
+      { id: 'trans_man', label: 'Trans man' },
+      { id: 'genderqueer', label: 'Genderqueer' },
+      { id: 'genderfluid', label: 'Genderfluid' },
+      { id: 'agender', label: 'Agender' },
+      { id: 'bigender', label: 'Bigender' },
+      { id: 'two_spirit', label: 'Two-Spirit' },
+      { id: 'intersex', label: 'Intersex' },
+      { id: 'questioning', label: 'Questioning' },
+      { id: 'prefer_not_to_say', label: 'Prefer not to say' },
+    ],
+    // "Looking for:" -> Children: multi-select; both or neither = no preference.
+    childrenLookingFor: [
+      { id: 'yes', label: 'With children' },
+      { id: 'no', label: 'Without children' },
     ],
     lookingFor: [
       { id: 'relationship', label: 'A proper relationship' },
@@ -53,13 +89,30 @@
       { km: 0, label: 'Anywhere' },
     ],
     // Grounded, human prompts for people tired of the big apps.
+    // Prompt 1 is always the mandatory "What I'm done with on dating apps".
+    mandatoryPrompt: 'done',
+    // Prompts 2 & 3: people pick the question from this list (existing questions kept, plus new ones).
     prompts: [
       { id: 'done', label: "What I'm done with on dating apps" },
       { id: 'sunday', label: 'A good Sunday, for me, looks like' },
       { id: 'real', label: "You'll know I'm a real person because" },
       { id: 'greenflag', label: 'A green flag I look for' },
       { id: 'invite', label: "I'd love an invite to" },
+      { id: 'tinygreen', label: 'A tiny green flag that immediately wins me over' },
+      { id: 'lowstakes', label: 'My ideal low-stakes first meet' },
+      { id: 'hill', label: "A hill I'll happily die on" },
+      { id: 'obsessed', label: "Something I'm currently obsessed with" },
+      { id: 'tenner', label: 'The best £10 you can spend in my neighbourhood' },
+      { id: 'again', label: 'A film, album, or book I wish I could experience for the first time again' },
+      { id: 'truths', label: 'Two truths and a mild exaggeration' },
+      { id: 'warn', label: 'What my friends would warn you about (affectionately)' },
+      { id: 'karaoke', label: 'My go-to karaoke or pub-jukebox track' },
+      { id: 'greatsunday', label: 'What a genuinely great Sunday looks like' },
+      { id: 'weirdgood', label: "Something I'm weirdly good at" },
+      { id: 'askme', label: 'Ask me about…' },
     ],
+    // Default questions for prompts 2 & 3 (the original second and third prompts).
+    defaultPromptChoices: ['sunday', 'real'],
     // Approximate centres so distance preferences work from a city name.
     cities: {
       'london': [51.5074, -0.1278], 'croydon': [51.3762, -0.0982], 'brighton': [50.8225, -0.1372],
