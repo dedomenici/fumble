@@ -30,6 +30,14 @@
   }
 
   const str = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
+  // Multi-line profile text (bio, prompt answers): keep line breaks, normalise \r\n / \r to \n,
+  // drop other control characters, collapse runs of blank lines, trim the ends.
+  const multiline = (v, max) => String(v == null ? '' : v)
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim().slice(0, max).trim();
   const fail = msg => ({ error: msg });
 
   // Basic strength check: block the passwords attackers try first, and passwords built from the email.
@@ -77,10 +85,10 @@
       const ll = locate(out.city);
       out.lat = ll ? ll[0] : null; out.lng = ll ? ll[1] : null;
     }
-    if (b.bio !== undefined) out.bio = str(b.bio, 600);
+    if (b.bio !== undefined) out.bio = multiline(b.bio, 600);
     if (b.prompts !== undefined) {
       const p = {};
-      for (const def of O.prompts) if (b.prompts && b.prompts[def.id]) p[def.id] = str(b.prompts[def.id], 300);
+      for (const def of O.prompts) if (b.prompts && b.prompts[def.id]) { const t = multiline(b.prompts[def.id], 300); if (t) p[def.id] = t; }
       out.prompts = JSON.stringify(p);
     }
     return { value: out };

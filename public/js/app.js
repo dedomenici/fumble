@@ -737,7 +737,7 @@
       '<label>Children</label>' + chipsHtml('children', O.childrenStatus, [me.hasChildren || ''], false) +
       '<label>Relationship types I’m open to</label>' + chipsHtml('reltypes', O.relationshipTypes, me.relationshipTypes || [], true) + '<div class="hint">Pick any that fit, including ethical non-monogamy. Shown on your card.</div>' +
       '<label for="pbio">About you</label><textarea id="pbio" maxlength="600" placeholder="A few honest sentences. No need to be clever.">' + esc(me.bio || '') + '</textarea>' +
-      O.prompts.map(p => '<label for="pp_' + p.id + '">' + esc(p.label) + '</label><input id="pp_' + p.id + '" type="text" maxlength="300" data-prompt="' + p.id + '" value="' + esc((me.prompts || {})[p.id] || '') + '">').join('') +
+      O.prompts.map(p => '<label for="pp_' + p.id + '">' + esc(p.label) + '</label><textarea id="pp_' + p.id + '" rows="2" maxlength="300" data-prompt="' + p.id + '">' + esc((me.prompts || {})[p.id] || '') + '</textarea>').join('') +
       (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') +
       '<div style="margin-top:20px"><button class="btn primary block" type="submit">' + (onboarding ? 'Save and set preferences' : 'Save profile') + '</button></div>' +
       '</form>' +
@@ -765,7 +765,7 @@
     $('#profileform').onsubmit = async e => {
       e.preventDefault();
       const prompts = {};
-      $$('[data-prompt]').forEach(i => { if (i.value.trim()) prompts[i.dataset.prompt] = i.value.trim(); });
+      $$('[data-prompt]').forEach(i => { if (i.value.trim()) prompts[i.dataset.prompt] = i.value; });
       try {
         const r = await api.updateProfile({ displayName: $('#pname').value, birthdate: $('#pdob').value || undefined, gender: chipValues('gender')[0] || '', city: $('#pcity').value, bio: $('#pbio').value, prompts, hasChildren: chipValues('children')[0] || '', relationshipTypes: chipValues('reltypes') });
         me = r.user; toast('Profile saved.');
@@ -1095,7 +1095,7 @@
       '<dt>Gender</dt><dd>' + esc(u.gender || '—') + '</dd><dt>Invited by</dt><dd>' + esc(u.invitedByName || '—') + '</dd><dt>Joined</dt><dd>' + esc(fmtDate(u.createdAt)) + '</dd>' +
       '<dt>Matches</dt><dd>' + u.matchCount + '</dd><dt>Messages sent</dt><dd>' + u.messageCount + '</dd><dt>Invited</dt><dd>' + u.invitedCount + ' people</dd>' +
       '<dt>Invites</dt><dd>' + (u.invitesUnlimited ? 'Unlimited (admin)' : esc(u.invitesRemaining) + ' of ' + esc(u.inviteQuota) + ' left') + '</dd><dt>Suspended</dt><dd>' + (u.suspended ? 'Yes' : 'No') + '</dd></dl>' +
-      (u.bio ? '<h3>Bio</h3><p>' + esc(u.bio) + '</p>' : '') + prompts +
+      (u.bio ? '<h3>Bio</h3><p class="bio">' + esc(u.bio) + '</p>' : '') + prompts +
       '<h3>Preferences</h3><p class="hint">Interested in: ' + esc((prefs.interestedIn || []).join(', ') || '—') + ' · Ages ' + esc(prefs.ageMin) + '–' + esc(prefs.ageMax) + ' · Looking for: ' + esc((prefs.lookingFor || []).map(lookingLabel).join(', ') || '—') + '</p>' +
       '<div class="panel" style="margin-top:16px"><b>Moderator messages</b><div class="msgs modpreview" id="modpreview"></div>' +
       '<form id="modsend" class="composer inline"><label class="sr-only" for="modinput">Message to user</label><input id="modinput" type="text" maxlength="2000" placeholder="Message ' + esc(u.name) + ' as the ' + esc(B.name) + ' team…" autocomplete="off"><button class="btn primary" type="submit">Send</button></form></div>' +

@@ -384,3 +384,8 @@ details.settings summary { cursor: pointer; font-weight: 700; }
 .badges.traitbadges .badge { background: var(--teal-soft); color: var(--teal-d); border-radius: 999px; padding: 3px 9px; font-size: 12px; font-weight: 700; line-height: 1.4; }
 .badges.traitbadges .badge.kids { background: var(--surface-2); color: var(--ink-2); }
 .badges.traitbadges .badge.enm { background: var(--pink-soft); color: var(--pink-d); }
+
+/* Keep line breaks in profile text (bio + prompt answers) wherever profiles are shown:
+   Discover cards, View profile preview, and the Mod profile view. Text stays HTML-escaped. */
+.card .bio, .bio, .prompt .a { white-space: pre-line; overflow-wrap: anywhere; word-break: break-word; }
+textarea[data-prompt] { min-height: 64px; resize: vertical; }
