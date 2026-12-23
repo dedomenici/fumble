@@ -41,6 +41,18 @@ Demo profiles are seeded automatically on first start. \`npm run seed -- --force
 
 **Connect the GitHub Pages preview to a live server:** set \`"apiBase"\` in \`public/brand.json\` to the server URL, or open the Pages URL with \`?api=https://your-server\`. The Pages origin is allowed by CORS by default (\`CORS_ORIGINS\`).
 
+## Security
+
+- **Passwords:** `crypto.scrypt` (N=32768, r=8, p=1) with a random 16-byte salt per user. Sign-up needs 8+ characters and rejects common passwords and passwords containing the email.
+- **Sessions:** 32-byte random tokens in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` in production). Only the SHA-256 hash of each token is stored. Sessions expire, are rotated on login and deleted on logout.
+- **Site gate:** the password and gate token are compared in constant time.
+- **Rate limits** (HTTP 429 with `Retry-After`): site password 20 per IP / 15 min, login 20 per IP / 15 min, sign-up 15 per IP / hour, photo uploads 40 per user / 15 min, messages 40 per user / minute, swipes 120 per user / minute. Tune with `RATE_LIMIT_*` env vars.
+- **CSRF:** state-changing `/api` requests must come from the same host or an allowed origin (`CORS_ORIGINS`).
+- **Uploads:** only real JPEG, PNG or WebP files are accepted (checked by magic bytes and structure). Metadata including GPS is stripped, files are limited to 3 MB, and responses carry `nosniff`.
+- **Headers:** Content-Security-Policy (no inline scripts), `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, and HSTS in production.
+- **Access control:** profiles, photos and preferences can only be changed by their owner. Chats can only be read or written by the two people in the match. Other people's email, birthdate and preferences are never sent.
+- Tests: `test/security.test.js` (run with `npm test`).
+
 ## Rebranding
 
 Name, tagline, hero line and match message live in one file: [\`public/brand.json\`](public/brand.json).
