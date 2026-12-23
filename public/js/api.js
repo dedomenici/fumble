@@ -85,6 +85,7 @@
       report: b => req('POST', '/api/reports', b),
       block: blockedUserId => req('POST', '/api/blocks', { blocked_user_id: blockedUserId }),
       matches: () => req('GET', '/api/matches').then(fixPhotos),
+      searchMatches: q => req('GET', '/api/matches/search?q=' + encodeURIComponent(q || '')).then(fixPhotos),
       unmatch: id => req('POST', '/api/matches/' + encodeURIComponent(id) + '/unmatch', {}),
       restoreMatch: id => req('POST', '/api/matches/' + encodeURIComponent(id) + '/restore', {}),
       messages: (id, after = 0) => req('GET', '/api/matches/' + id + '/messages?after=' + after).then(fixPhotos),

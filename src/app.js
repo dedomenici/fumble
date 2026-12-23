@@ -80,6 +80,7 @@ function createApp(db, opts = {}) {
     modMessages: createLimiter({ windowMs: 60e3, max: rl.modMessages, message: 'You are sending messages very quickly. Slow down a moment.' }),
     admin: createLimiter({ windowMs: 60e3, max: rl.admin, message: 'Too many admin actions. Slow down a moment.' }),
     writes: createLimiter({ windowMs: 60e3, max: rl.writes, message: 'Too many requests. Slow down a moment.' }),
+    matchSearch: createLimiter({ windowMs: 60e3, max: rl.matchSearch || 90, message: 'You are searching very quickly. Please wait a moment.' }),
   };
   const userOrIp = req => req.user ? 'u:' + req.user.id : 'ip:' + req.ip;
 
@@ -675,6 +676,69 @@ function createApp(db, opts = {}) {
     }
     out.sort((a, b) => String(b.lastMessage ? b.lastMessage.createdAt : b.createdAt).localeCompare(String(a.lastMessage ? a.lastMessage.createdAt : a.createdAt)));
     res.json({ matches: out });
+  }));
+
+  // Escape SQL LIKE wildcards so literal %, _, and \ match only themselves.
+  function escapeLike(s) { return String(s).replace(/[\\%_]/g, ch => '\\' + ch); }
+  function makeSearchSnippet(body, q) {
+    const text = String(body || '');
+    if (text.length <= 90) return text;
+    const idx = text.toLowerCase().indexOf(String(q || '').toLowerCase());
+    if (idx < 0) return text.slice(0, 90) + '…';
+    const start = Math.max(0, idx - 28);
+    const end = Math.min(text.length, idx + q.length + 45);
+    return (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
+  }
+
+  app.get('/api/matches/search', authenticate, limitBy(lim.matchSearch, userOrIp), wrap(async (req, res) => {
+    const q = String(req.query.q || '').trim().slice(0, 100);
+    if (!q) return res.json({ query: '', matches: [] });
+    const qLower = q.toLowerCase();
+    const likePat = '%' + escapeLike(qLower) + '%';
+    const rows = await db.all('SELECT * FROM matches WHERE (user_a = ? OR user_b = ?) AND unmatched_at IS NULL ORDER BY id DESC', [req.user.id, req.user.id]);
+    await purgeExpiredChatPhotos(db);
+    const out = [];
+    for (const m of rows) {
+      const other = await db.get('SELECT * FROM users WHERE id = ?', [m.user_a === req.user.id ? m.user_b : m.user_a]);
+      if (!other || await blockedBetween(req.user.id, other.id)) continue;
+      const interests = S.parseInterests(other.interests);
+      const matchedFields = [];
+      if (String(other.display_name || '').toLowerCase().includes(qLower)) matchedFields.push('name');
+      if (String(other.city || '').toLowerCase().includes(qLower)) matchedFields.push('location');
+      if (String(other.bio || '').toLowerCase().includes(qLower)) matchedFields.push('bio');
+      if (interests.some(tag => String(tag).toLowerCase().includes(qLower))) matchedFields.push('interests');
+      const matchedMsgs = await db.all(
+        "SELECT id, sender_id, body, created_at FROM messages WHERE match_id = ? AND LOWER(body) LIKE ? ESCAPE '\\' ORDER BY id DESC",
+        [m.id, likePat]
+      );
+      if (!matchedFields.length && !matchedMsgs.length) continue;
+      const last = await db.get('SELECT * FROM messages WHERE match_id = ? ORDER BY id DESC LIMIT 1', [m.id]);
+      const hit = matchedMsgs[0] || null;
+      out.push({
+        id: m.id,
+        user: await publicProfile(other),
+        createdAt: m.created_at,
+        lastMessage: last ? Object.assign({ body: previewBody(last), mine: last.sender_id === req.user.id, createdAt: last.created_at, id: last.id }, photoFields(last)) : null,
+        matchedFields,
+        matchedMessage: hit ? {
+          id: hit.id,
+          body: hit.body,
+          snippet: makeSearchSnippet(hit.body, q),
+          mine: hit.sender_id === req.user.id,
+          createdAt: hit.created_at,
+          count: matchedMsgs.length,
+        } : null,
+      });
+    }
+    out.sort((a, b) => {
+      const aName = a.matchedFields.includes('name') ? 1 : 0;
+      const bName = b.matchedFields.includes('name') ? 1 : 0;
+      if (aName !== bName) return bName - aName;
+      const aTs = String((a.matchedMessage && a.matchedMessage.createdAt) || (a.lastMessage && a.lastMessage.createdAt) || a.createdAt);
+      const bTs = String((b.matchedMessage && b.matchedMessage.createdAt) || (b.lastMessage && b.lastMessage.createdAt) || b.createdAt);
+      return bTs.localeCompare(aTs);
+    });
+    res.json({ query: q, matches: out });
   }));
 
   app.get('/api/matches/:id/messages', requireUser(async (req, res) => {

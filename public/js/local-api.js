@@ -556,6 +556,62 @@
       out.sort((a, b) => String(b.lastMessage ? b.lastMessage.createdAt : b.createdAt).localeCompare(String(a.lastMessage ? a.lastMessage.createdAt : a.createdAt)));
       return { matches: out };
     },
+    async searchMatches(q) {
+      const u = me();
+      const query = String(q || '').trim().slice(0, 100);
+      if (!query) return { query: '', matches: [] };
+      const qLower = query.toLowerCase();
+      const makeSnippet = body => {
+        const text = String(body || '');
+        if (text.length <= 90) return text;
+        const idx = text.toLowerCase().indexOf(qLower);
+        if (idx < 0) return text.slice(0, 90) + '…';
+        const start = Math.max(0, idx - 28);
+        const end = Math.min(text.length, idx + query.length + 45);
+        return (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
+      };
+      this._purgeChatPhotos();
+      const out = [];
+      for (const m of db.matches.filter(m => (m.a === u.id || m.b === u.id) && !m.unmatched_at)) {
+        const other = userById(m.a === u.id ? m.b : m.a);
+        if (!other || blockedBetween(u.id, other.id)) continue;
+        const prof = await publicProfile(other);
+        const matchedFields = [];
+        if (String(prof.displayName || '').toLowerCase().includes(qLower)) matchedFields.push('name');
+        if (String(prof.city || '').toLowerCase().includes(qLower)) matchedFields.push('location');
+        if (String(prof.bio || '').toLowerCase().includes(qLower)) matchedFields.push('bio');
+        if ((prof.interests || []).some(tag => String(tag).toLowerCase().includes(qLower))) matchedFields.push('interests');
+        const msgs = db.messages.filter(x => x.match_id === m.id);
+        const matchedMsgs = msgs.filter(x => String(x.body || '').toLowerCase().includes(qLower)).reverse();
+        if (!matchedFields.length && !matchedMsgs.length) continue;
+        const last = msgs[msgs.length - 1];
+        const hit = matchedMsgs[0] || null;
+        out.push({
+          id: m.id,
+          user: prof,
+          createdAt: m.at,
+          lastMessage: last ? Object.assign({ id: last.id, body: this._previewBody(last), mine: last.sender_id === u.id, createdAt: last.at }, this._photoFields(last)) : null,
+          matchedFields,
+          matchedMessage: hit ? {
+            id: hit.id,
+            body: hit.body,
+            snippet: makeSnippet(hit.body),
+            mine: hit.sender_id === u.id,
+            createdAt: hit.at,
+            count: matchedMsgs.length,
+          } : null,
+        });
+      }
+      out.sort((a, b) => {
+        const aName = a.matchedFields.includes('name') ? 1 : 0;
+        const bName = b.matchedFields.includes('name') ? 1 : 0;
+        if (aName !== bName) return bName - aName;
+        const aTs = String((a.matchedMessage && a.matchedMessage.createdAt) || (a.lastMessage && a.lastMessage.createdAt) || a.createdAt);
+        const bTs = String((b.matchedMessage && b.matchedMessage.createdAt) || (b.lastMessage && b.lastMessage.createdAt) || b.createdAt);
+        return bTs.localeCompare(aTs);
+      });
+      return { query, matches: out };
+    },
     // ---- chat photos (preview): stored as data URLs, cleared 24 hours after sending ----
     _purgeChatPhotos() {
       const t = new Date().toISOString();

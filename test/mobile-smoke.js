@@ -215,6 +215,85 @@ async function flow(browser, url, label, shots) {
   const threads = await page.$$eval('.thread .t-name', els => els.map(e => e.textContent));
   check('matches list shows matches (' + threads.join(', ') + ')', threads.length >= 2);
 
+  // Matches list search + in-chat search
+  {
+    const totalBefore = (await page.$$('.mswipe')).length;
+    const firstName = await page.$eval('.mswipe .t-name', e => e.textContent.trim());
+    await page.waitForSelector('#msearchinput', { timeout: 4000 });
+    // 1) Filter by match name, then clear
+    await page.click('#msearchinput');
+    await page.type('#msearchinput', firstName);
+    await sleep(300);
+    const byName = await page.$$eval('.mswipe .t-name', els => els.map(e => e.textContent.trim()));
+    check('matches search: typing "' + firstName + '" filters rows (' + totalBefore + ' -> ' + byName.length + ')',
+      byName.length >= 1 && byName.length <= totalBefore && byName.every(n => n.toLowerCase().includes(firstName.toLowerCase())));
+    if (shots) await page.screenshot({ path: path.join(OUT, shots + '-match-search-name.png') });
+    await page.click('#msearchclear');
+    await sleep(200);
+    const afterClear = (await page.$$('.mswipe')).length;
+    check('matches search: clear restores all rows (' + afterClear + ' === ' + totalBefore + ')', afterClear === totalBefore);
+
+    // 2) Search a word from a chat message ("Lovely") -> finds that match and shows snippet
+    await page.type('#msearchinput', 'Lovely');
+    await sleep(350);
+    const msgSearch = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('.mswipe')];
+      const marks = [...document.querySelectorAll('.mswipe mark.search-hit')].map(m => m.textContent);
+      const snippets = rows.map(r => (r.querySelector('.t-last') || {}).textContent || '');
+      return { count: rows.length, marks, snippets };
+    });
+    if (shots) await page.screenshot({ path: path.join(OUT, shots + '-match-search-msg.png') });
+    check('matches search: searching message word "Lovely" finds match with snippet (' + JSON.stringify(msgSearch) + ')',
+      msgSearch.count >= 1 && msgSearch.snippets.some(s => /Lovely/i.test(s)) && msgSearch.marks.some(m => /Lovely/i.test(m)));
+
+    // 3) Tap that message-matched row -> opens chat with search bar at top & pre-filled highlight
+    await page.click('.mswipe .mswipe-row');
+    await page.waitForSelector('#chatsearchinput', { timeout: 4000 });
+    await sleep(300);
+    // Send a second message with "Lovely" so we can verify 1 / 2 -> Next -> 2 / 2 -> Prev -> 1 / 2
+    await page.type('#msginput', 'Lovely to chat more!');
+    await page.click('#composer button[type=submit]');
+    await page.waitForFunction(() => [...document.querySelectorAll('.msg.mine .msgtext')].some(e => e.textContent.includes('Lovely to chat more')));
+    // Clear and re-type in #chatsearchinput to exercise fresh in-chat search
+    await page.click('#chatsearchclear');
+    await sleep(100);
+    await page.type('#chatsearchinput', 'Lovely');
+    await sleep(250);
+    const cs1 = await page.evaluate(() => ({
+      hits: document.querySelectorAll('#msgs mark.search-hit').length,
+      active: document.querySelectorAll('#msgs mark.search-hit.active').length,
+      count: (document.querySelector('#chatsearchcount') || {}).textContent || '',
+      prevVis: !document.querySelector('#chatsearchprev').hidden,
+      nextVis: !document.querySelector('#chatsearchnext').hidden,
+      inHead: !!document.querySelector('.chat-head #chatsearchinput'),
+    }));
+    if (shots) await page.screenshot({ path: path.join(OUT, shots + '-chat-search.png') });
+    check('in-chat search: bar pinned in header, highlights bubbles & shows counter (' + JSON.stringify(cs1) + ')',
+      cs1.inHead && cs1.hits >= 2 && cs1.active === 1 && /^1 \/ [2-9]/.test(cs1.count) && cs1.prevVis && cs1.nextVis);
+
+    await page.click('#chatsearchnext');
+    await sleep(150);
+    const cs2 = await page.$eval('#chatsearchcount', e => e.textContent);
+    check('in-chat search: Next steps to 2 / N (' + cs2 + ')', /^2 \/ [2-9]/.test(cs2));
+
+    await page.click('#chatsearchprev');
+    await sleep(150);
+    const cs3 = await page.$eval('#chatsearchcount', e => e.textContent);
+    check('in-chat search: Prev steps back to 1 / N (' + cs3 + ')', /^1 \/ [2-9]/.test(cs3));
+
+    await page.click('#chatsearchclear');
+    await sleep(150);
+    const csCleared = await page.evaluate(() => ({
+      hits: document.querySelectorAll('#msgs mark.search-hit').length,
+      countHidden: document.querySelector('#chatsearchcount').hidden,
+    }));
+    check('in-chat search: Clear removes highlights and hides counter (' + JSON.stringify(csCleared) + ')',
+      csCleared.hits === 0 && csCleared.countHidden);
+
+    await page.click('#backmatches');
+    await page.waitForSelector('.mswipe', { timeout: 4000 });
+  }
+
   // Swipe right on a match row: Unmatch / Report, "Are you sure?", Undo
   {
     const rowsBefore = await page.$$eval('.mswipe', els => els.map(e => Number(e.dataset.mid)));

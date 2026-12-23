@@ -184,7 +184,7 @@
   }
 
   // ---------- navigation ----------
-  function go(v, arg) {
+  function go(v, arg, opts) {
     stopPolling();
     stopAllPhotoReels();
     view = v;
@@ -195,7 +195,7 @@
     if (v === 'mod') { if (!me || !me.isAdmin) return renderDiscover(); return state.modUser ? renderModUser(state.modUser) : renderMod(); }
     if (v === 'modchat') return renderModChat();
     if (v === 'prefs') return renderPrefs();
-    if (v === 'chat') { chatId = arg; return renderChat(arg); }
+    if (v === 'chat') { chatId = arg; return renderChat(arg, opts); }
   }
 
   // ---------- discover ----------
@@ -634,30 +634,185 @@
     const first = $('input[name=reason]', o); if (first) first.focus();
   }
 
+  // Safe substring highlighting using DOM text nodes + <mark> (never innerHTML with user text).
+  function highlightText(el, rawText, query) {
+    const text = String(rawText || '');
+    const q = String(query || '').trim();
+    el.textContent = '';
+    if (!q) { el.textContent = text; return []; }
+    const lower = text.toLowerCase(), qLower = q.toLowerCase();
+    const marks = [];
+    let pos = 0, idx;
+    while ((idx = lower.indexOf(qLower, pos)) !== -1) {
+      if (idx > pos) el.appendChild(document.createTextNode(text.slice(pos, idx)));
+      const mark = document.createElement('mark');
+      mark.className = 'search-hit';
+      mark.textContent = text.slice(idx, idx + q.length);
+      el.appendChild(mark);
+      marks.push(mark);
+      pos = idx + q.length;
+    }
+    if (pos < text.length) el.appendChild(document.createTextNode(text.slice(pos)));
+    return marks;
+  }
+
   // ---------- matches ----------
   async function renderMatches() {
-    shell(topBar() + '<h2 class="section-title">Matches</h2><div id="matchlist"><p class="hint">Loading…</p></div>', { nav: true });
+    shell(topBar() + '<h2 class="section-title">Matches</h2>' +
+      '<div class="msearch" id="msearchbar" role="search" hidden>' +
+      '<span class="msearch-icon" aria-hidden="true">🔍</span>' +
+      '<label class="sr-only" for="msearchinput">Search matches and chats</label>' +
+      '<input id="msearchinput" type="search" placeholder="Search matches &amp; chats…" autocomplete="off" spellcheck="false">' +
+      '<button type="button" class="msearch-clear" id="msearchclear" aria-label="Clear search" hidden>×</button>' +
+      '</div><div id="matchlist"><p class="hint">Loading…</p></div>', { nav: true });
     let data;
     try { data = await api.matches(); } catch (e) { toast(e.message); return; }
     const list = $('#matchlist');
+    const searchBar = $('#msearchbar'), searchInput = $('#msearchinput'), searchClear = $('#msearchclear');
     let mod = null;
     try { mod = await api.modUnread(); } catch {}
     const modHtml = mod && mod.hasThread ? '<button class="thread modthread" id="modthread"><div class="modavatar" aria-hidden="true">🛡️</div><div class="t-body"><div class="t-name">Moderator / ' + esc(B.name) + ' Team' + (mod.unread ? ' <span class="pill">' + mod.unread + ' new</span>' : '') + '</div>' +
       '<div class="t-last">Messages from the ' + esc(B.name) + ' moderation team</div></div></button>' : '';
-    if (!data.matches.length) {
-      if (modHtml) { list.innerHTML = modHtml; $('#modthread').onclick = () => go('modchat'); return; } list.innerHTML = '<div class="empty"><h2>No matches yet</h2><p>When you and someone both say hello, they’ll show up here.</p><button class="btn primary" id="godisc">Start looking</button></div>'; $('#godisc').onclick = () => go('discover'); return; }
-    const fresh = data.matches.filter(m => !m.lastMessage);
-    list.innerHTML = modHtml + (fresh.length ? '<div class="matchrow">' + fresh.map(m => '<button data-id="' + m.id + '"><img src="' + esc(photo(m.user)) + '" alt=""><div>' + esc(m.user.displayName) + '</div></button>').join('') + '</div>' : '') +
-      data.matches.map(m => '<div class="mswipe" data-mid="' + m.id + '"><div class="mswipe-actions" aria-hidden="true">' +
-        '<button type="button" class="mswipe-btn unmatch" data-unmatch="' + m.id + '" tabindex="-1">Unmatch</button>' +
-        '<button type="button" class="mswipe-btn report" data-report="' + m.id + '" tabindex="-1">Report</button></div>' +
-        '<div class="thread mswipe-row" role="button" tabindex="0" data-id="' + m.id + '"><img src="' + esc(photo(m.user)) + '" alt="" draggable="false"><div class="t-body"><div class="t-name">' + esc(m.user.displayName) + '</div>' +
-        '<div class="t-last">' + (m.lastMessage ? (m.lastMessage.mine ? 'You: ' : '') + esc(m.lastMessage.body) : 'Say hello 👋') + '</div></div>' +
-        '<button type="button" class="mswipe-more" data-more="' + m.id + '" aria-label="More options for ' + esc(m.user.displayName) + '" aria-expanded="false" title="Unmatch or report">⋯</button></div></div>').join('') +
-      (data.matches.length ? '<p class="hint mswipe-hint">Swipe a match to the right to unmatch or report.</p>' : '');
-    $$('.matchrow [data-id]', list).forEach(b => b.onclick = () => go('chat', Number(b.dataset.id)));
-    if ($('#modthread')) $('#modthread').onclick = () => go('modchat');
-    wireMatchSwipes(list, data.matches);
+    const allMatches = data.matches || [];
+    if (!allMatches.length) {
+      if (modHtml) { list.innerHTML = modHtml; $('#modthread').onclick = () => go('modchat'); return; }
+      list.innerHTML = '<div class="empty"><h2>No matches yet</h2><p>When you and someone both say hello, they’ll show up here.</p><button class="btn primary" id="godisc">Start looking</button></div>';
+      $('#godisc').onclick = () => go('discover');
+      return;
+    }
+    searchBar.hidden = false;
+
+    const rowHtml = m => '<div class="mswipe" data-mid="' + m.id + '"><div class="mswipe-actions" aria-hidden="true">' +
+      '<button type="button" class="mswipe-btn unmatch" data-unmatch="' + m.id + '" tabindex="-1">Unmatch</button>' +
+      '<button type="button" class="mswipe-btn report" data-report="' + m.id + '" tabindex="-1">Report</button></div>' +
+      '<div class="thread mswipe-row" role="button" tabindex="0" data-id="' + m.id + '"><img src="' + esc(photo(m.user)) + '" alt="" draggable="false"><div class="t-body"><div class="t-name"></div>' +
+      '<div class="t-last"></div></div>' +
+      '<button type="button" class="mswipe-more" data-more="' + m.id + '" aria-label="More options for ' + esc(m.user.displayName) + '" aria-expanded="false" title="Unmatch or report">⋯</button></div></div>';
+
+    const drawList = (items, query, searching) => {
+      const q = String(query || '').trim();
+      if (!q) {
+        const fresh = items.filter(m => !m.lastMessage);
+        list.innerHTML = modHtml + (fresh.length ? '<div class="matchrow">' + fresh.map(m => '<button data-id="' + m.id + '"><img src="' + esc(photo(m.user)) + '" alt=""><div>' + esc(m.user.displayName) + '</div></button>').join('') + '</div>' : '') +
+          items.map(rowHtml).join('') +
+          (items.length ? '<p class="hint mswipe-hint">Swipe a match to the right to unmatch or report.</p>' : '');
+        items.forEach(m => {
+          const w = list.querySelector('.mswipe[data-mid="' + m.id + '"]');
+          if (!w) return;
+          $('.t-name', w).textContent = m.user.displayName;
+          $('.t-last', w).textContent = m.lastMessage ? (m.lastMessage.mine ? 'You: ' : '') + m.lastMessage.body : 'Say hello 👋';
+        });
+        $$('.matchrow [data-id]', list).forEach(b => b.onclick = () => go('chat', Number(b.dataset.id)));
+        if ($('#modthread')) $('#modthread').onclick = () => go('modchat');
+        wireMatchSwipes(list, items, '');
+        return;
+      }
+      if (!items.length) {
+        if (searching) {
+          list.innerHTML = '<p class="hint msearch-status">Searching matches &amp; messages…</p>';
+          return;
+        }
+        list.innerHTML = '<div class="empty msearch-empty"><p></p></div>';
+        const p = $('.msearch-empty p', list);
+        p.appendChild(document.createTextNode('No matches or messages for “'));
+        const st = document.createElement('strong');
+        st.textContent = q;
+        p.appendChild(st);
+        p.appendChild(document.createTextNode('”.'));
+        return;
+      }
+      list.innerHTML = items.map(rowHtml).join('');
+      items.forEach(m => {
+        const w = list.querySelector('.mswipe[data-mid="' + m.id + '"]');
+        if (!w) return;
+        highlightText($('.t-name', w), m.user.displayName, q);
+        const lastEl = $('.t-last', w);
+        lastEl.textContent = '';
+        if (m.matchedMessage) {
+          lastEl.classList.add('t-snippet');
+          lastEl.appendChild(document.createTextNode('💬 ' + (m.matchedMessage.mine ? 'You: ' : '')));
+          const sp = document.createElement('span');
+          highlightText(sp, m.matchedMessage.snippet || m.matchedMessage.body, q);
+          lastEl.appendChild(sp);
+          if (m.matchedMessage.count > 1) {
+            const c = document.createElement('span');
+            c.className = 't-hitcount';
+            c.textContent = ' (' + m.matchedMessage.count + ')';
+            lastEl.appendChild(c);
+          }
+        } else if (m.matchedFields && m.matchedFields.includes('location') && !m.matchedFields.includes('name') && m.user.city) {
+          lastEl.appendChild(document.createTextNode('📍 '));
+          const sp = document.createElement('span');
+          highlightText(sp, m.user.city, q);
+          lastEl.appendChild(sp);
+        } else if (m.lastMessage) {
+          if (m.lastMessage.mine) lastEl.appendChild(document.createTextNode('You: '));
+          const sp = document.createElement('span');
+          highlightText(sp, m.lastMessage.body, q);
+          lastEl.appendChild(sp);
+        } else {
+          lastEl.textContent = 'Say hello 👋';
+        }
+      });
+      wireMatchSwipes(list, items, q);
+    };
+
+    const clientFilter = q => {
+      const qLower = q.toLowerCase();
+      const hits = [];
+      for (const m of allMatches) {
+        const u = m.user || {};
+        const matchedFields = [];
+        if (String(u.displayName || '').toLowerCase().includes(qLower)) matchedFields.push('name');
+        if (String(u.city || '').toLowerCase().includes(qLower)) matchedFields.push('location');
+        if (String(u.bio || '').toLowerCase().includes(qLower)) matchedFields.push('bio');
+        if ((u.interests || []).some(t => String(t).toLowerCase().includes(qLower))) matchedFields.push('interests');
+        const lm = m.lastMessage;
+        const msgHit = lm && String(lm.body || '').toLowerCase().includes(qLower);
+        if (!matchedFields.length && !msgHit) continue;
+        hits.push(Object.assign({}, m, {
+          matchedFields,
+          matchedMessage: msgHit ? { id: lm.id, body: lm.body, snippet: lm.body, mine: lm.mine, createdAt: lm.createdAt, count: 1 } : null,
+        }));
+      }
+      return hits;
+    };
+
+    drawList(allMatches, '', false);
+
+    let searchTimer = null, searchSeq = 0;
+    const runSearch = () => {
+      const q = searchInput.value.trim();
+      searchClear.hidden = !searchInput.value.length;
+      clearTimeout(searchTimer);
+      const seq = ++searchSeq;
+      if (!q) { drawList(allMatches, '', false); return; }
+      const instant = clientFilter(q);
+      drawList(instant, q, !instant.length);
+      searchTimer = setTimeout(async () => {
+        try {
+          const res = await api.searchMatches(q);
+          if (seq !== searchSeq || view !== 'matches') return;
+          drawList(res.matches || [], q, false);
+        } catch {
+          if (seq !== searchSeq || view !== 'matches') return;
+          drawList(instant, q, false);
+        }
+      }, 150);
+    };
+    searchInput.addEventListener('input', runSearch);
+    searchInput.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && searchInput.value) {
+        e.preventDefault();
+        searchInput.value = '';
+        runSearch();
+      }
+    });
+    searchClear.onclick = () => {
+      searchInput.value = '';
+      runSearch();
+      searchInput.focus();
+    };
   }
 
   // ---------- swipe right on a match row: Unmatch / Report ----------
@@ -672,8 +827,16 @@
     $$('.mswipe-btn', w).forEach(b => { b.tabIndex = open ? 0 : -1; });
     const more = $('.mswipe-more', w); if (more) more.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
-  function wireMatchSwipes(list, matches) {
+  function wireMatchSwipes(list, matches, searchQuery = '') {
     const byId = new Map(matches.map(m => [Number(m.id), m]));
+    const openMatchChat = id => {
+      const m = byId.get(id);
+      if (searchQuery && m && m.matchedMessage) {
+        go('chat', id, { search: searchQuery, messageId: m.matchedMessage.id });
+      } else {
+        go('chat', id);
+      }
+    };
     $$('.mswipe', list).forEach(w => {
       const row = $('.mswipe-row', w);
       const id = Number(w.dataset.mid);
@@ -681,16 +844,16 @@
       row.addEventListener('pointerdown', e => {
         if (e.button !== undefined && e.button !== 0) return;
         if (e.target.closest('.mswipe-more')) return;
-        st = { x: e.clientX, y: e.clientY, dx: 0, lock: null, base: w.classList.contains('open') ? MSWIPE_W : 0, id: e.pointerId };
+        closeMatchSwipes(w);
+        st = { id: e.pointerId, x0: e.clientX, y0: e.clientY, base: w.classList.contains('open') ? MSWIPE_W : 0, dx: 0, lock: null };
+        try { row.setPointerCapture(e.pointerId); } catch {}
       });
       row.addEventListener('pointermove', e => {
         if (!st || e.pointerId !== st.id) return;
-        const dx = e.clientX - st.x, dy = e.clientY - st.y;
-        if (!st.lock) {
-          if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-          // Vertical movement = scrolling the list; let the browser handle it.
-          st.lock = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'h' : 'v';
-          if (st.lock === 'h') { try { row.setPointerCapture(e.pointerId); } catch {} row.classList.add('dragging'); closeMatchSwipes(w); }
+        const dx = e.clientX - st.x0, dy = e.clientY - st.y0;
+        if (!st.lock && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+          st.lock = Math.abs(dx) > Math.abs(dy) * 1.15 ? 'h' : 'v';
+          if (st.lock === 'h') row.classList.add('dragging');
         }
         if (st.lock !== 'h') return;
         st.dx = dx;
@@ -715,11 +878,11 @@
         if (e.target.closest('.mswipe-more')) return;
         if (w.classList.contains('open')) { setMatchSwipe(w, false); return; }
         if ($('.mswipe.open', list)) { closeMatchSwipes(); return; }
-        go('chat', id);
+        openMatchChat(id);
       });
       row.addEventListener('keydown', e => {
         if (e.target !== row) return;
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go('chat', id); }
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMatchChat(id); }
         if (e.key === 'ArrowRight') { e.preventDefault(); closeMatchSwipes(w); setMatchSwipe(w, true); }
         if (e.key === 'Escape') setMatchSwipe(w, false);
       });
@@ -794,10 +957,19 @@
   }
 
   // ---------- chat ----------
-  async function renderChat(id) {
-    shell(topBar() + '<div class="chat-head"><button class="iconbtn" id="backmatches" aria-label="Back to matches">‹</button><img id="chatavatar" src="icons/icon.svg" alt=""><div class="nm" id="chatname"></div><span class="pill demopill" id="demochatpill" title="This is a demo profile that replies automatically" hidden>Demo chat</span>' +
+  async function renderChat(id, opts = {}) {
+    shell(topBar() + '<div class="chat-head has-search"><div class="chat-head-top"><button class="iconbtn" id="backmatches" aria-label="Back to matches">‹</button><img id="chatavatar" src="icons/icon.svg" alt=""><div class="nm" id="chatname"></div><span class="pill demopill" id="demochatpill" title="This is a demo profile that replies automatically" hidden>Demo chat</span>' +
       '<div class="chatmenu-wrap"><button class="iconbtn menubtn" id="chatmenu" type="button" aria-label="Chat options" aria-haspopup="menu" aria-expanded="false">⋮</button>' +
-      '<div class="chatmenu" id="chatmenuopts" role="menu" hidden><button type="button" role="menuitem" id="chatreport">⚑ Report</button><button type="button" role="menuitem" class="danger" id="chatblock">⊘ Block</button></div></div></div><div class="msgs" id="msgs"></div>' +
+      '<div class="chatmenu" id="chatmenuopts" role="menu" hidden><button type="button" role="menuitem" id="chatreport">⚑ Report</button><button type="button" role="menuitem" class="danger" id="chatblock">⊘ Block</button></div></div></div>' +
+      '<div class="chat-search" id="chatsearchbar" role="search">' +
+      '<span class="csearch-icon" aria-hidden="true">🔍</span>' +
+      '<label class="sr-only" for="chatsearchinput">Search in this chat</label>' +
+      '<input id="chatsearchinput" type="search" placeholder="Search in chat…" autocomplete="off" spellcheck="false">' +
+      '<span class="csearch-count" id="chatsearchcount" aria-live="polite" hidden></span>' +
+      '<button type="button" class="csearch-nav" id="chatsearchprev" aria-label="Previous match" title="Previous match (Shift+Enter)" hidden>↑</button>' +
+      '<button type="button" class="csearch-nav" id="chatsearchnext" aria-label="Next match" title="Next match (Enter)" hidden>↓</button>' +
+      '<button type="button" class="csearch-clear" id="chatsearchclear" aria-label="Clear chat search" hidden>×</button>' +
+      '</div></div><div class="msgs" id="msgs"></div>' +
       '<div class="typing" id="typing" hidden aria-live="polite"><span></span><span></span><span></span><em id="typingname">typing…</em></div>' +
       '<div class="chatphoto-preview" id="chatphotopreview" hidden><img id="chatphotothumb" alt="Photo to send"><span class="cpp-text">Photo ready<small>Disappears after 24 hours to save space</small></span><button type="button" class="iconbtn" id="chatphotoclear" aria-label="Remove photo">✕</button></div>' +
       '<form class="composer" id="composer"><button type="button" class="iconbtn photobtn" id="chatphoto" aria-label="Send a photo" title="Send a photo">📷</button><input type="file" id="chatphotofile" accept="image/*" hidden>' +
@@ -835,7 +1007,76 @@
       if (m.image_expired || m.hasPhoto) return goneHtml;
       return '';
     };
-    const append = msgs => {
+    // In-chat search state & safe DOM highlighting
+    const cSearchInput = $('#chatsearchinput'), cSearchCount = $('#chatsearchcount'),
+      cSearchPrev = $('#chatsearchprev'), cSearchNext = $('#chatsearchnext'), cSearchClear = $('#chatsearchclear');
+    let chatHits = [], chatHitIdx = -1;
+    const focusChatHit = (idx, scroll) => {
+      chatHits.forEach(h => { h.classList.remove('active'); const p = h.closest('.msg'); if (p) p.classList.remove('msg-match-active'); });
+      if (!chatHits.length) { chatHitIdx = -1; return; }
+      chatHitIdx = ((idx % chatHits.length) + chatHits.length) % chatHits.length;
+      const cur = chatHits[chatHitIdx];
+      cur.classList.add('active');
+      const bubble = cur.closest('.msg');
+      if (bubble) bubble.classList.add('msg-match-active');
+      cSearchCount.textContent = (chatHitIdx + 1) + ' / ' + chatHits.length;
+      if (scroll) cur.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+    const applyChatSearch = ({ scroll = true, preferMessageId = null } = {}) => {
+      const box = $('#msgs'); if (!box || !cSearchInput) return;
+      const q = cSearchInput.value.trim();
+      cSearchClear.hidden = !cSearchInput.value.length;
+      chatHits = [];
+      $$('.msg', box).forEach(mEl => mEl.classList.remove('msg-match', 'msg-match-active'));
+      $$('.msgtext', box).forEach(tEl => {
+        const raw = tEl.dataset.raw !== undefined ? tEl.dataset.raw : tEl.textContent;
+        tEl.dataset.raw = raw;
+        const marks = highlightText(tEl, raw, q);
+        if (marks.length) {
+          const mEl = tEl.closest('.msg');
+          if (mEl) mEl.classList.add('msg-match');
+          chatHits.push(...marks);
+        }
+      });
+      if (!q) {
+        chatHitIdx = -1;
+        cSearchCount.hidden = true; cSearchCount.textContent = '';
+        cSearchPrev.hidden = true; cSearchNext.hidden = true;
+        return;
+      }
+      cSearchCount.hidden = false;
+      if (!chatHits.length) {
+        chatHitIdx = -1;
+        cSearchCount.textContent = '0 matches';
+        cSearchPrev.hidden = true; cSearchNext.hidden = true;
+        return;
+      }
+      cSearchPrev.hidden = false; cSearchNext.hidden = false;
+      let targetIdx = 0;
+      if (preferMessageId) {
+        const found = chatHits.findIndex(h => { const b = h.closest('.msg'); return b && Number(b.dataset.mid) === Number(preferMessageId); });
+        if (found >= 0) targetIdx = found;
+      } else if (!scroll && chatHitIdx >= 0) {
+        targetIdx = Math.min(chatHitIdx, chatHits.length - 1);
+      }
+      focusChatHit(targetIdx, scroll);
+    };
+    cSearchInput.addEventListener('input', () => applyChatSearch({ scroll: true }));
+    cSearchInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && chatHits.length) {
+        e.preventDefault();
+        focusChatHit(e.shiftKey ? chatHitIdx - 1 : chatHitIdx + 1, true);
+      } else if (e.key === 'Escape' && cSearchInput.value) {
+        e.preventDefault();
+        cSearchInput.value = '';
+        applyChatSearch({ scroll: false });
+      }
+    });
+    cSearchPrev.onclick = () => { if (chatHits.length) focusChatHit(chatHitIdx - 1, true); };
+    cSearchNext.onclick = () => { if (chatHits.length) focusChatHit(chatHitIdx + 1, true); };
+    cSearchClear.onclick = () => { cSearchInput.value = ''; applyChatSearch({ scroll: false }); cSearchInput.focus(); };
+
+    const append = (msgs, { forceScroll = false } = {}) => {
       const box = $('#msgs'); if (!box) return;
       let added = false;
       for (const m of msgs) {
@@ -844,10 +1085,18 @@
         const el = document.createElement('div');
         el.className = 'msg ' + (m.mine ? 'mine' : 'them') + (m.image_data || m.image_expired || m.hasPhoto ? ' hasphoto' : '');
         el.dataset.mid = m.id;
-        el.innerHTML = photoHtml(m) + (m.body ? '<div class="msgtext">' + esc(m.body) + '</div>' : '') + '<time>' + esc(timeLabel(m.createdAt)) + '</time>';
+        el.innerHTML = photoHtml(m) + (m.body ? '<div class="msgtext"></div>' : '') + '<time>' + esc(timeLabel(m.createdAt)) + '</time>';
+        if (m.body) {
+          const tEl = $('.msgtext', el);
+          tEl.dataset.raw = m.body;
+          tEl.textContent = m.body;
+        }
         box.appendChild(el);
       }
-      if (added) window.scrollTo(0, document.body.scrollHeight);
+      if (added) {
+        if (cSearchInput && cSearchInput.value.trim()) applyChatSearch({ scroll: false });
+        if (forceScroll || !(cSearchInput && cSearchInput.value.trim())) window.scrollTo(0, document.body.scrollHeight);
+      }
     };
     // Swap photos that have passed their 24 hours for the muted "disappeared" placeholder.
     const markGone = el => {
@@ -952,13 +1201,17 @@
       try {
         const r = await api.sendMessage(id, body, image || undefined);
         const hint = $('#msgs .hint'); if (hint) hint.remove();
-        append([r.message]);
+        append([r.message], { forceScroll: true });
         if (r.demoTyping) { typingUntil = Date.now() + 9000; setTyping(); }
         if (image && pendingPhoto === image) { pendingPhoto = null; showPreview(); }
       } catch (err) { toast(err.message); input.value = body; }
       finally { sending = false; }
     };
     await load(true);
+    if (opts && opts.search) {
+      cSearchInput.value = String(opts.search);
+      applyChatSearch({ scroll: true, preferMessageId: opts.messageId || null });
+    }
     pollTimer = setInterval(() => { if (view === 'chat') load(false); }, 2500);
   }
 
