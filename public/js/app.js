@@ -113,12 +113,32 @@
     return '<div class="top" style="padding-left:0;padding-right:0"><div class="logo">' + esc(B.name) + '</div>' + right + '</div>';
   }
 
+  // ---------- cold-start wake-up banner ----------
+  function setWakeupBanner(detail) {
+    const el = document.getElementById('wakeup-banner');
+    if (!el) return;
+    if (!detail || !detail.waking) {
+      el.classList.remove('show', 'stalled');
+      el.setAttribute('aria-hidden', 'true');
+      return;
+    }
+    const msg = detail.message || 'Waking up the server\u2026 this can take ~20 seconds the first time';
+    el.classList.toggle('stalled', !!detail.stalled);
+    el.innerHTML = '<span class="wakeup-dot" aria-hidden="true"></span><span class="wakeup-msg">' + esc(msg) + '</span>' +
+      (detail.stalled ? '<button type="button" class="wakeup-retry" id="wakeup-retry">Try again</button>' : '');
+    el.setAttribute('aria-hidden', 'false');
+    el.classList.add('show');
+    const retryBtn = document.getElementById('wakeup-retry');
+    if (retryBtn) retryBtn.onclick = () => { setWakeupBanner({ waking: true }); boot(); };
+  }
+  window.addEventListener('fumble:wakeup', e => setWakeupBanner(e.detail));
+  window.addEventListener('fumble:locked', () => renderGate());
+
   // ---------- boot ----------
   async function boot() {
     try { B = await (await fetch('brand.json', { cache: 'no-cache' })).json(); } catch { B = { name: 'Fumble' }; }
     window.FUMBLE_BRAND = B; document.title = B.name;
     api = await window.FumbleConnect();
-    window.addEventListener('fumble:locked', () => renderGate());
     try { const cfg = await api.siteConfig(); state.requireInvite = !!(cfg && cfg.requireInvite); } catch {}
     if (!(await api.gateStatus())) return renderGate();
     await afterGate();
@@ -2092,10 +2112,10 @@ $('#previewclose', o).focus();
   function fumbleUrl() {
     try {
       if (location.origin && /^https?:/.test(location.origin)) {
-        return location.origin;
+        return new URL('./', location.href).toString().replace(/\/$/, '');
       }
     } catch {}
-    return 'https://fumble-itoa.onrender.com';
+    return 'https://dedomenici.github.io/fumble';
   }
   async function renderInvites() {
     const url = fumbleUrl();

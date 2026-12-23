@@ -4,5 +4,6 @@
   "hero": "Less swiping. More fumbling towards each other.",
   "matchTitle": "It's a fumble!",
   "matchLine": "You both said yes. Go on, say hello.",
-  "apiBase": ""
+  "apiBase": "",
+  "liveApiBase": "https://fumble-itoa.onrender.com"
 }
