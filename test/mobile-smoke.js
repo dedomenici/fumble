@@ -118,14 +118,35 @@ async function flow(browser, url, label, shots) {
   if (shots) await page.screenshot({ path: path.join(OUT, shots + '-discover.png') });
   await page.click('.nav button[data-view=profile]');
   await page.waitForSelector('#profileform');
-  // Invites tab
+  // Password Show/Hide toggle (checked on the Log in tab after logout, below) and Discover undo layout
+  await page.click('.nav button[data-view=discover]');
+  await page.waitForSelector('.deck .card.top, .empty');
+  if (await page.$('.actions.has-undo #btnundo')) {
+    const lay = await page.evaluate(() => {
+      const r = s => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, w: b.width, cx: b.left + b.width / 2 }; };
+      return { undo: r('#btnundo'), pass: r('#btnpass'), like: r('#btnlike'), bar: r('.actions'), vw: document.documentElement.clientWidth };
+    });
+    if (lay.pass && lay.like) {
+      const mid = (lay.pass.cx + lay.like.cx) / 2;
+      check('undo button is small (' + Math.round(lay.undo.w) + 'px) and left of Pass', lay.undo.w <= 42 && lay.undo.r <= lay.pass.l);
+      check('Pass and Like stay centred (mid ' + Math.round(mid) + ' vs bar centre ' + Math.round((lay.bar.l + lay.bar.r) / 2) + ')', Math.abs(mid - (lay.bar.l + lay.bar.r) / 2) < 3);
+    }
+  }
+
+  // Invites tab: simple share card
   await page.click('.nav button[data-view=invites]');
-  await page.waitForSelector('#newinvite');
-  await page.click('#newinvite');
-  await page.waitForSelector('.invite .inv-code');
-  const inv = await page.$eval('.invite', el => ({ code: el.querySelector('.inv-code').textContent, link: el.querySelector('.inv-link').textContent }));
-  check('invites: created an invite link (' + inv.code + ')', /invite=/.test(inv.link) && !!(await page.$('[data-copy]')));
-  check('invites: remaining count shown (' + (await page.$eval('#inviteleft', el => el.textContent)) + ')', /invites? left|Unlimited/.test(await page.$eval('#inviteleft', el => el.textContent)));
+  await page.waitForSelector('#copyinvite');
+  const defMsg = await page.$eval('#invitemsg', el => el.value);
+  check('invites: editable message pre-filled (' + defMsg + ')', defMsg === 'Hey! I\u2019d love it if you joined me on Fumble! x\ud83d\ude09' && !(await page.$eval('#invitemsg', el => el.readOnly)));
+  check('invites: old multi-code UI removed', !(await page.$('#newinvite')) && !(await page.$('.inv-code')));
+  await page.$eval('#invitemsg', el => { el.value = 'Come join me on Fumble! x'; el.dispatchEvent(new Event('input')); });
+  await page.evaluate(() => { window.__copied = null; const orig = navigator.clipboard && navigator.clipboard.writeText; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); });
+  await page.click('#copyinvite');
+  await page.waitForFunction(() => document.getElementById('copyinvite').textContent === 'Copied!');
+  const copied = await page.evaluate(() => window.__copied);
+  const origin = new URL(url).origin;
+  check('invites: Copy invite copies edited message + Fumble URL (' + JSON.stringify(copied) + ')', copied === 'Come join me on Fumble! x\n\n' + origin);
+  check('invites: button flashes "Copied!"', (await page.$eval('#copyinvite', el => el.textContent)) === 'Copied!');
   if (shots) await page.screenshot({ path: path.join(OUT, shots + '-invites.png'), fullPage: true });
   let isAdminNow = !!(await page.$('.nav button[data-view=mod]'));
   if (!isAdminNow) {
@@ -172,9 +193,30 @@ async function flow(browser, url, label, shots) {
   await page.click('#logout');
   await page.waitForSelector('#authform');
   check('log out returns to welcome', true);
-  await page.goto(url.replace(/\/$/, '/') + '?invite=' + encodeURIComponent(inv.code), { waitUntil: 'networkidle0' });
+  for (const tab of ['signup', 'login']) {
+    await page.click('[data-tab=' + tab + ']');
+    await page.waitForSelector('#apw');
+    const tg = await page.$('.pwtoggle[data-pw-for=apw]');
+    await page.$eval('#apw', el => { el.value = ''; });
+    await page.type('#apw', 'Purple-Kettle-42');
+    const before = await page.$eval('#apw', el => el.type);
+    const lbl1 = tg && await page.$eval('.pwtoggle[data-pw-for=apw]', el => el.getAttribute('aria-label') + '|' + el.getAttribute('type'));
+    if (tg) await page.click('.pwtoggle[data-pw-for=apw]');
+    const shown = await page.$eval('#apw', el => el.type + '|' + el.value);
+    const lbl2 = tg && await page.$eval('.pwtoggle[data-pw-for=apw]', el => el.getAttribute('aria-label'));
+    if (tg) await page.click('.pwtoggle[data-pw-for=apw]');
+    const hidden = await page.$eval('#apw', el => el.type);
+    const fits = await page.evaluate(() => { const i = document.getElementById('apw').getBoundingClientRect(); const b = document.querySelector('.pwtoggle[data-pw-for=apw]').getBoundingClientRect(); const pad = parseFloat(getComputedStyle(document.getElementById('apw')).paddingRight); return b.right <= i.right && b.left >= i.right - pad && document.documentElement.scrollWidth <= window.innerWidth; });
+    check(tab + ': password toggle shows then hides (' + before + ' -> ' + shown + ' -> ' + hidden + ', ' + lbl1 + ' / ' + lbl2 + ')', before === 'password' && shown === 'text|Purple-Kettle-42' && hidden === 'password' && lbl1 === 'Show password|button' && lbl2 === 'Hide password');
+    check(tab + ': toggle sits inside the field without overlapping text or overflowing', fits);
+    check(tab + ': toggling did not submit the form', !!(await page.$('#authform')));
+    if (shots && tab === 'login') { await page.click('.pwtoggle[data-pw-for=apw]'); await page.screenshot({ path: path.join(OUT, shots + '-password-shown.png'), fullPage: true }); }
+  }
+  const anim = await page.evaluate(async () => { const t = await (await fetch('anim/how-fumble-works.svg')).text(); return /Sam, 29/.test(t) && /Maya, 32/.test(t) && !/Jonah/.test(t); });
+  check('landing animation is the Sam & Maya loop', anim);
+  await page.goto(url.replace(/\/$/, '/') + '?invite=ABCDE-FGHIJ', { waitUntil: 'networkidle0' });
   await page.waitForSelector('#ainvite');
-  check('?invite=CODE pre-fills the invite code on sign-up', (await page.$eval('#ainvite', el => el.value)) === inv.code);
+  check('?invite=CODE still pre-fills the invite code on sign-up', (await page.$eval('#ainvite', el => el.value)) === 'ABCDE-FGHIJ');
 
   check('no JavaScript errors' + (errors.length ? ': ' + errors.join(' | ') : ''), errors.length === 0);
   await ctx.close();

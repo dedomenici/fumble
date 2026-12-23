@@ -63,6 +63,27 @@
     go(view);
   }
 
+  const EYE_OPEN = '<svg class="ico-show" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const EYE_OFF = '<svg class="ico-hide" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1"/><path d="M6.6 6.6A17.3 17.3 0 0 0 2 12s3.6 7 10 7a10.4 10.4 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+  // Password field with an accessible Show / Hide toggle (type=button so it never submits the form).
+  function pwField(attrs) {
+    const id = /id="([^"]+)"/.exec(attrs)[1];
+    return '<div class="pwwrap"><input ' + attrs + ' type="password">' +
+      '<button type="button" class="pwtoggle" data-pw-for="' + id + '" aria-label="Show password" aria-pressed="false" aria-controls="' + id + '">' + EYE_OPEN + EYE_OFF + '</button></div>';
+  }
+  function bindPwToggles(scope) {
+    $$('.pwtoggle', scope || root).forEach(b => b.onclick = () => {
+      const inp = document.getElementById(b.dataset.pwFor); if (!inp) return;
+      const show = inp.type === 'password';
+      const start = inp.selectionStart, end = inp.selectionEnd;
+      inp.type = show ? 'text' : 'password';
+      b.setAttribute('aria-pressed', String(show));
+      b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      b.classList.toggle('on', show);
+      try { inp.focus({ preventScroll: true }); if (start != null) inp.setSelectionRange(start, end); } catch {}
+    });
+  }
+
   // ---------- gate ----------
   function renderGate(msg) {
     stopPolling();
@@ -72,7 +93,7 @@
       '<p class="tag">' + esc(B.tagline || '') + '</p>' +
       '<p class="sub">Enter the password to come in.</p>' +
       '<form id="gateform" novalidate><label for="gpw">Password</label>' +
-      '<input id="gpw" name="password" type="password" autocomplete="current-password" required>' +
+      pwField('id="gpw" name="password" autocomplete="current-password" required') +
       (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') +
       '<div style="margin-top:16px"><button class="btn primary block" type="submit">Come in</button></div></form>' +
       '</section>');
@@ -82,6 +103,7 @@
       try { await api.unlock(pw); await afterGate(); }
       catch (err) { renderGate(err.message); }
     };
+    bindPwToggles();
     setTimeout(() => $('#gpw') && $('#gpw').focus(), 50);
   }
 
@@ -95,13 +117,13 @@
       '<h1>' + esc(B.name) + '</h1>' +
       '<p class="hero">' + esc(B.hero || '') + '</p>' +
       '<p class="tag">' + esc(B.tagline || '') + '</p>' +
-      '<img class="howanim" src="anim/how-fumble-works.svg" width="320" height="230" alt="How Fumble works: swipe right to like, left to pass, and when you both say yes, it\'s a fumble!" decoding="async">' +
+      '<img class="howanim" src="anim/how-fumble-works.svg" width="320" height="230" alt="How Fumble works: swipe left on Sam to pass, swipe right on Maya to like, and when you both say yes, it\'s a fumble!" decoding="async">' +
       '<ul class="promises"><li>🌱 No boosts, no paywalls, no "who liked you" upsells.</li><li>💬 Chat only when you both say yes.</li></ul>' +
       '<div class="tabs" role="tablist"><button role="tab" data-tab="signup" aria-selected="' + signup + '">Create account</button><button role="tab" data-tab="login" aria-selected="' + !signup + '">Log in</button></div>' +
       '<form id="authform" novalidate>' +
       (signup ? '<label for="aname">Your name</label><input id="aname" name="displayName" type="text" autocomplete="given-name" maxlength="40">' : '') +
       '<label for="aemail">Email</label><input id="aemail" name="email" type="email" autocomplete="email">' +
-      '<label for="apw">Password</label><input id="apw" name="password" type="password" autocomplete="' + (signup ? 'new-password' : 'current-password') + '">' +
+      '<label for="apw">Password</label>' + pwField('id="apw" name="password" autocomplete="' + (signup ? 'new-password' : 'current-password') + '"') +
       (signup ? '<div class="hint">At least 8 characters. Avoid common passwords.</div>' : '') +
       (showInvite ? '<label for="ainvite">Invite code' + (state.requireInvite ? '' : ' <span class="hint">(optional)</span>') + '</label>' +
         '<input id="ainvite" name="inviteCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="64" value="' + esc(state.inviteCode) + '" placeholder="e.g. ABCDE-FGHIJ">' +
@@ -112,6 +134,7 @@
       '</form>' +
       '</section>');
     $$('.tabs button').forEach(b => b.onclick = () => { state.authTab = b.dataset.tab; renderWelcome(); });
+    bindPwToggles();
     $('#authform').onsubmit = e => {
       e.preventDefault();
       const f = e.target;
@@ -176,18 +199,18 @@
   function drawDeck() {
     const wrap = $('#deckwrap');
     if (!wrap) return;
-    const undoBtn = '<button class="round undo' + (canUndo ? '' : ' off') + '" id="btnundo" aria-label="Undo last swipe" title="Undo last swipe" aria-disabled="' + (!canUndo) + '"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>';
+    const undoBtn = '<button class="round undo' + (canUndo ? '' : ' off') + '" id="btnundo" aria-label="Undo last swipe" title="Undo last swipe" aria-disabled="' + (!canUndo) + '"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>';
     if (!deck.length) {
       wrap.innerHTML = '<div class="empty"><h2>That’s everyone for now</h2><p>You’ve seen all the people who fit your preferences. Widen them, or take another look at the people you passed.</p>' +
         '<button class="btn" id="resetpasses">Revisit people I passed</button> <button class="btn ghost" id="editprefs">Edit preferences</button></div>' +
-        (canUndo ? '<div class="actions">' + undoBtn + '</div>' : '');
+        (canUndo ? '<div class="actions has-undo solo">' + undoBtn + '</div>' : '');
       $('#resetpasses').onclick = async () => { const r = await api.resetPasses(); toast(r.restored ? 'Brought back ' + r.restored + ' people.' : 'No passes to revisit.'); renderDiscover(); };
       $('#editprefs').onclick = () => go('prefs');
       if ($('#btnundo')) $('#btnundo').onclick = undoSwipe;
       return;
     }
     wrap.innerHTML = '<div class="deck" id="deck">' + (deck[1] ? cardHtml(deck[1], true) : '') + cardHtml(deck[0], false) + '</div>' +
-      '<div class="actions">' + undoBtn + '<button class="round pass" id="btnpass" aria-label="Pass on ' + esc(deck[0].displayName) + '">✕</button>' +
+      '<div class="actions has-undo">' + undoBtn + '<button class="round pass" id="btnpass" aria-label="Pass on ' + esc(deck[0].displayName) + '">✕</button>' +
       '<button class="round like" id="btnlike" aria-label="Like ' + esc(deck[0].displayName) + '">♥</button></div>' +
       '<p class="hint" style="text-align:center">Swipe left to pass, right to say hello. Or use the buttons.</p>';
     $('#btnpass').onclick = () => decide('pass');
@@ -663,36 +686,51 @@
   }
   const fmtDate = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }); };
 
-  async function renderInvites(msg) {
-    shell(topBar() + '<h2 class="section-title">Invites</h2><div id="invitesbox"><p class="hint">Loading…</p></div>', { nav: true });
-    let data;
-    try { data = await api.invites(); } catch (e) { if (e.status === 401) return renderWelcome('Please log in.'); toast(e.message); return; }
-    const box = $('#invitesbox'); if (!box) return;
-    const left = data.unlimited ? 'Unlimited invites' : data.remaining + ' of ' + data.quota + ' invites left';
-    const canCreate = data.unlimited || data.remaining > 0;
-    const unused = data.invites.filter(i => i.status === 'unused');
-    box.innerHTML = '<div class="panel"><div class="big-stat" id="inviteleft">' + esc(left) + '</div>' +
-      '<p class="hint">Invite people you think would like ' + esc(B.name) + '. They can invite others in turn.' + (data.invitedBy ? ' You joined via an invite from ' + esc(data.invitedBy) + '.' : '') + '</p>' +
-      '<button class="btn primary block" id="newinvite"' + (canCreate ? '' : ' disabled') + '>Create an invite link</button>' +
-      (canCreate ? '' : '<p class="hint">You’ve used all your invites. Revoking an unused invite gives it back.</p>') +
-      (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') + '</div>' +
-      '<h3 style="margin-top:20px">Your invite links</h3>' +
-      (data.invites.length ? '<ul class="invitelist">' + data.invites.map(i => '<li class="invite ' + esc(i.status) + '"><div class="inv-main"><code class="inv-code">' + esc(i.code) + '</code>' +
-        '<span class="pill ' + esc(i.status) + '">' + (i.status === 'used' ? 'Joined: ' + esc(i.usedBy ? i.usedBy.displayName : 'someone') : i.status === 'revoked' ? 'Revoked' : 'Not used yet') + '</span></div>' +
-        '<div class="inv-link hint">' + esc(inviteLink(i.code)) + '</div>' +
-        (i.status === 'unused' ? '<div class="inv-actions"><button class="btn small" data-copy="' + esc(inviteLink(i.code)) + '">Copy link</button><button class="btn small ghost" data-revoke="' + i.id + '">Revoke</button></div>' : '') +
-        '</li>').join('') + '</ul>' : '<p class="hint">No invites yet. Create one to get a shareable link.</p>') +
-      '<h3 style="margin-top:20px">Who joined via your invites</h3>' +
-      (data.joined.length ? '<ul class="joinedlist">' + data.joined.map(j => '<li><b>' + esc(j.displayName) + '</b> <span class="hint">joined ' + esc(fmtDate(j.joinedAt)) + '</span></li>').join('') + '</ul>' : '<p class="hint">Nobody yet.</p>');
-    $('#newinvite').onclick = async () => {
-      try { const r = await api.createInvite(); const ok = await copyText(inviteLink(r.invite.code)); toast(ok ? 'Invite link copied.' : 'Invite created.'); renderInvites(); }
-      catch (e) { renderInvites(e.message); }
+  // Simple share card: an editable message plus the Fumble link, copied together with one tap.
+  // (The /api/invites routes are unchanged; sign-up is open for now, so no codes are needed.)
+  const DEFAULT_INVITE_MESSAGE = 'Hey! I\u2019d love it if you joined me on Fumble! x\ud83d\ude09';
+  function fumbleUrl() {
+    try {
+      if (location.origin && /^https?:/.test(location.origin)) {
+        return location.origin;
+      }
+    } catch {}
+    return 'https://fumble-itoa.onrender.com';
+  }
+  async function renderInvites() {
+    const url = fumbleUrl();
+    if (typeof state.inviteMessage !== 'string') state.inviteMessage = DEFAULT_INVITE_MESSAGE;
+    shell(topBar() + '<h2 class="section-title">Invites</h2>' +
+      '<div class="panel sharecard" id="invitesbox">' +
+      '<p class="share-lead">Know someone who\u2019d like ' + esc(B.name) + '? Send them a little invite.</p>' +
+      '<label for="invitemsg">Your message</label>' +
+      '<textarea id="invitemsg" maxlength="500" rows="3" aria-describedby="inviteurlhint">' + esc(state.inviteMessage) + '</textarea>' +
+      '<div class="share-url" id="inviteurlhint"><span class="hint">Copied with your link:</span> <span class="share-link">' + esc(url) + '</span></div>' +
+      '<button class="btn primary block" type="button" id="copyinvite">Copy invite</button>' +
+      '<div class="share-status hint" id="copystatus" role="status" aria-live="polite"></div>' +
+      '</div>', { nav: true });
+    const ta = $('#invitemsg');
+    ta.oninput = () => { state.inviteMessage = ta.value; };
+    const btn = $('#copyinvite');
+    let resetT;
+    btn.onclick = async () => {
+      const msg = ta.value.trim();
+      const text = msg ? msg + '\n\n' + url : url;
+      const ok = await copyText(text);
+      clearTimeout(resetT);
+      if (ok) {
+        btn.textContent = 'Copied!';
+        btn.classList.add('copied');
+        $('#copystatus').textContent = 'Invite copied. Paste it wherever you like.';
+        toast('Copied!');
+        resetT = setTimeout(() => { btn.textContent = 'Copy invite'; btn.classList.remove('copied'); }, 2200);
+      } else {
+        // Last resort: show the full invite selected so it can be copied by hand.
+        ta.value = text; ta.focus(); ta.select();
+        try { ta.setSelectionRange(0, text.length); } catch {}
+        $('#copystatus').textContent = 'Couldn\u2019t copy automatically. The invite is selected above, so copy it from there.';
+      }
     };
-    $$('[data-copy]', box).forEach(b => b.onclick = async () => { toast(await copyText(b.dataset.copy) ? 'Invite link copied.' : 'Could not copy. Long-press the link to copy it.'); });
-    $$('[data-revoke]', box).forEach(b => b.onclick = async () => {
-      if (!confirm('Revoke this invite? Its link will stop working.')) return;
-      try { await api.revokeInvite(b.dataset.revoke); toast('Invite revoked.'); renderInvites(); } catch (e) { toast(e.message); }
-    });
   }
 
   // ---------- moderator thread (user side) ----------

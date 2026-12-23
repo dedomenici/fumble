@@ -320,3 +320,33 @@ details.settings summary { cursor: pointer; font-weight: 700; }
 
 /* Keep the chat options menu hidden until opened (display:grid would otherwise override [hidden]). */
 .chatmenu[hidden] { display: none; }
+
+/* ---------- UI polish: password visibility toggle, simple invite share card, subtle undo ---------- */
+.pwwrap { position: relative; }
+.pwwrap input { padding-right: 52px; }
+.pwtoggle { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); width: 42px; height: 42px; border: 0; border-radius: 12px; background: transparent; color: var(--muted); display: grid; place-items: center; padding: 0; }
+.pwtoggle:hover { color: var(--teal); background: var(--teal-soft); }
+.pwtoggle:focus-visible { outline: 3px solid var(--turquoise); outline-offset: 0; }
+.pwtoggle svg { grid-area: 1 / 1; }
+.pwtoggle .ico-hide { display: none; }
+.pwtoggle.on { color: var(--teal); }
+.pwtoggle.on .ico-hide { display: block; }
+.pwtoggle.on .ico-show { display: none; }
+
+.sharecard .share-lead { margin: 0 0 4px; color: var(--ink-2); }
+.sharecard label { margin-top: 12px; }
+.sharecard textarea { min-height: 88px; font-size: 16px; line-height: 1.45; }
+.share-url { margin: 10px 0 14px; font-size: 13px; word-break: break-all; }
+.share-link { color: var(--teal); font-weight: 700; }
+.sharecard #copyinvite { margin-top: 2px; transition: background .15s; }
+.sharecard #copyinvite.copied { background: var(--teal); }
+.share-status { min-height: 18px; text-align: center; margin-top: 8px; }
+
+/* Undo: small, muted and tucked to the left edge so Pass and Like stay front and centre. */
+.actions.has-undo { position: relative; gap: 28px; min-height: 66px; }
+.actions.has-undo .round.undo { position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; border: 1px solid var(--line); background: transparent; box-shadow: none; color: var(--muted); opacity: .75; }
+.actions.has-undo .round.undo:hover, .actions.has-undo .round.undo:focus-visible { opacity: 1; color: var(--ink-2); background: var(--surface-2); }
+.actions.has-undo .round.undo:active { transform: translateY(-50%) scale(.92); }
+.actions.has-undo .round.undo.off { opacity: .32; }
+.actions.has-undo.solo { min-height: 44px; }
+.actions.has-undo.solo .round.undo { position: static; transform: none; }
