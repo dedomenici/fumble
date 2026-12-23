@@ -204,8 +204,107 @@
       (behind || preview ? '' : '<button class="reportflag" type="button" data-report="' + c.id + '" aria-label="Report ' + esc(c.displayName) + '" title="Report"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg><span>Report</span></button>') +
       '<div class="stamp-like" aria-hidden="true">Hello</div><div class="stamp-pass" aria-hidden="true">Pass</div></div>' +
       '<div class="info"><div class="name">' + esc(c.displayName) + (c.age ? ' <small>' + c.age + '</small>' : '') + '</div>' +
-      '<div class="meta">' + esc(c.city || '') + dist + '</div>' + lf + traitBadgesHtml(c) + (c.bio ? '<p class="bio">' + esc(c.bio) + '</p>' : '') + prompts + '</div></article>';
+      '<div class="meta">' + esc(c.city || '') + dist + '</div>' + lf + traitBadgesHtml(c) + (c.bio ? '<p class="bio">' + esc(c.bio) + '</p>' : '') + prompts + interestsHtml(c) + '</div></article>';
   }
+  // Interests: neat clickable bubbles at the bottom of a profile card. Tap one to see who else shares it.
+  function interestsHtml(c) {
+    const list = Array.isArray(c.interests) ? c.interests : [];
+    if (!list.length) return '';
+    return '<div class="interests" aria-label="Interests"><div class="interests-title">Interests</div>' + list.map(t =>
+      '<button type="button" class="interest" data-interest="' + esc(t) + '" aria-label="See people into ' + esc(t) + '">' + esc(t) + '</button>').join('') + '</div>';
+  }
+  const distanceText = p => p.distanceKm != null ? (p.distanceKm < 1 ? 'under 1' : p.distanceKm) + ' km away' : (p.sameCity ? 'same area' : '');
+
+  // Interest sheet: everyone else with the same interest, nearest first.
+  async function openInterestSheet(tag) {
+    $$('.overlay.interestoverlay').forEach(o => o.remove());
+    const o = document.createElement('div');
+    o.className = 'overlay interestoverlay'; o.id = 'interestsheet';
+    o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-labelledby', 'interesttitle');
+    o.innerHTML = '<div class="previewsheet interestsheet">' +
+      '<div class="previewhead"><h2 id="interesttitle">' + esc(tag) + '</h2><button type="button" class="previewclose" id="interestclose" aria-label="Close">×</button></div>' +
+      '<p class="hint previewhint" id="interestsub">Finding people who share this interest…</p>' +
+      '<div class="interestlist" id="interestlist"></div></div>';
+    document.body.appendChild(o);
+    const close = () => { o.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = e => { if (e.key === 'Escape' && !document.querySelector('.interestprofile')) close(); };
+    document.addEventListener('keydown', onKey);
+    o.addEventListener('click', e => { if (e.target === o) close(); });
+    $('#interestclose', o).onclick = close;
+    $('#interestclose', o).focus();
+    let data;
+    try { data = await api.interestProfiles(tag); }
+    catch (e) { $('#interestsub', o).textContent = e.message || 'Could not load people with this interest.'; return; }
+    if (!o.isConnected) return;
+    const list = data.profiles || [];
+    const title = data.tag || tag;
+    $('#interesttitle', o).textContent = title + (list.length ? ' · ' + list.length + (list.length === 1 ? ' person' : ' people') : '');
+    $('#interestsub', o).textContent = list.length ? 'People who share this interest, nearest first. Tap someone to see their profile.' : 'Nobody else has added this interest yet.';
+    $('#interestlist', o).innerHTML = list.map((p, i) => {
+      const d = distanceText(p);
+      const bio = String(p.bio || '').replace(/\s+/g, ' ').trim();
+      return '<button type="button" class="interestperson" data-i="' + i + '">' +
+        '<img src="' + esc(photo(p)) + '" alt="Photo of ' + esc(p.displayName) + '">' +
+        '<span class="ip-body"><span class="ip-name">' + esc(p.displayName) + (p.age ? ' <small>' + p.age + '</small>' : '') + (p.matched ? ' <span class="pill">Match</span>' : '') + '</span>' +
+        '<span class="ip-meta">' + esc([p.city, d].filter(Boolean).join(' · ')) + '</span>' +
+        (bio ? '<span class="ip-bio">' + esc(bio.length > 110 ? bio.slice(0, 107).trim() + '…' : bio) + '</span>' : '') + '</span></button>';
+    }).join('');
+    $$('.interestperson', o).forEach(b => b.onclick = () => openInterestProfile(list[Number(b.dataset.i)], o));
+  }
+
+  // Full profile card for someone from the interest sheet, with a quick action.
+  function openInterestProfile(c, sheet) {
+    const o = document.createElement('div');
+    o.className = 'overlay previewoverlay interestprofile';
+    o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true');
+    const inDeck = deck.some(x => x.id === c.id);
+    const action = c.matched && c.matchId
+      ? '<button class="btn primary block" id="ipchat">Open chat with ' + esc(c.displayName) + '</button>'
+      : '<div class="ipactions"><button class="btn ghost" id="ippass">Pass</button><button class="btn primary" id="iplike">Say hello ♥</button></div>' +
+        (c.swiped ? '<p class="hint" style="text-align:center;margin:6px 0 0">You previously ' + (c.swiped === 'like' ? 'said hello to' : 'passed on') + ' ' + esc(c.displayName) + '.</p>' : '');
+    o.innerHTML = '<div class="previewsheet">' +
+      '<div class="previewhead"><h2>' + esc(c.displayName) + '</h2><button type="button" class="previewclose" id="ipclose" aria-label="Back to the list">×</button></div>' +
+      '<div class="deck previewdeck">' + cardHtml(Object.assign({}, c), false, true) + '</div>' +
+      '<div class="ipaction">' + action + '</div></div>';
+    document.body.appendChild(o);
+    const close = () => { o.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    document.addEventListener('keydown', onKey);
+    o.addEventListener('click', e => { if (e.target === o) close(); });
+    $('#ipclose', o).onclick = close;
+    const card = $('.card', o);
+    const show = i => {
+      const img = card.querySelector('.photo img');
+      i = (i + c.photos.length) % c.photos.length;
+      img.dataset.idx = i; img.src = c.photos[i].url;
+      $$('.dots i', card).forEach((d, k) => d.classList.toggle('on', k === i));
+    };
+    $$('.tap', card).forEach(t => t.onclick = () => { if (c.photos.length > 1) show(Number(card.querySelector('.photo img').dataset.idx) + (t.classList.contains('next') ? 1 : -1)); });
+    const refreshDiscover = () => { if (view === 'discover' && inDeck) { deck = deck.filter(x => x.id !== c.id); drawDeck(); } };
+    if ($('#ipchat', o)) $('#ipchat', o).onclick = () => { close(); if (sheet) sheet.remove(); go('chat', c.matchId); };
+    const swipeFrom = async dir => {
+      try {
+        const r = await api.swipe(c.id, dir);
+        c.swiped = dir;
+        refreshDiscover();
+        close();
+        if (r.matched) { if (sheet) sheet.remove(); showMatch(r.match); }
+        else toast(dir === 'like' ? 'You said hello to ' + c.displayName + '.' : 'Passed on ' + c.displayName + '.');
+      } catch (e) { toast(e.message); }
+    };
+    if ($('#iplike', o)) $('#iplike', o).onclick = () => swipeFrom('like');
+    if ($('#ippass', o)) $('#ippass', o).onclick = () => swipeFrom('pass');
+    $('#ipclose', o).focus();
+  }
+
+  // Interest bubbles: tap opens the sheet. Stop pointer events so a tap on a Discover card never starts a swipe.
+  document.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('.interest')) e.stopPropagation(); }, true);
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('.interest[data-interest]');
+    if (!b || b.closest('#interestpicker')) return;
+    e.preventDefault(); e.stopPropagation();
+    openInterestSheet(b.dataset.interest);
+  }, true);
   function drawDeck() {
     const wrap = $('#deckwrap');
     if (!wrap) return;
@@ -596,21 +695,11 @@
     };
     $$('.tap', card).forEach(t => t.onclick = () => { if (c.photos.length > 1) show(Number(card.querySelector('.photo img').dataset.idx) + (t.classList.contains('next') ? 1 : -1)); });
     $$('.dots i', card).forEach((d, k) => { d.setAttribute('role', 'button'); d.setAttribute('aria-label', 'Photo ' + (k + 1)); d.onclick = () => show(k); });
-    // Preferences badges (gender + what they're looking for), shown under the card details.
-    const badges = [];
-    if (c.gender) { const g = (O.genders || []).find(x => x.id === c.gender); badges.push(g ? g.label : c.gender); }
-    (c.lookingFor || []).forEach(id => badges.push('Looking for: ' + lookingLabel(id)));
-    if (badges.length) {
-      const info = card.querySelector('.info');
-      const row = document.createElement('div'); row.className = 'badges previewbadges';
-      row.innerHTML = badges.map(b => '<span class="badge">' + esc(b) + '</span>').join('');
-      info.appendChild(row);
-    }
-    $('#previewclose', o).focus();
+$('#previewclose', o).focus();
   }
 
   // ---------- zoom & crop (new uploads and re-framing existing photos) ----------
-  const CROP_RATIO = 4 / 5; // portrait, like profile cards on Discover
+  const CROP_RATIO = 4 / 3; // landscape 4:3, the same format as the profile setup photo tiles and profile cards
   // Opens the crop editor for a File/Blob. Resolves with the cropped JPEG File, or null if cancelled.
   function openCropModal(file, { title = 'Zoom & crop', saveLabel = 'Save photo' } = {}) {
     return new Promise(async resolve => {
@@ -735,6 +824,53 @@
   }
   const chipValues = (name, scope = root) => $$('[data-chips="' + name + '"] .chip[aria-pressed="true"]', scope).map(c => c.dataset.val);
 
+  // ---------- interests picker (profile setup / edit) ----------
+  const INTEREST_LIMIT = (O.interestLimits && O.interestLimits.count) || 12;
+  let interestDraft = [];
+  const ikey = t => String(t || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  function drawInterestPicker() {
+    const box = $('#interestpicker'); if (!box) return;
+    const curated = O.interests || [];
+    const chosen = new Set(interestDraft.map(ikey));
+    const custom = interestDraft.filter(t => !curated.some(c => ikey(c) === ikey(t)));
+    box.innerHTML = '<div class="chips interestchoices">' +
+      curated.map(t => '<button type="button" class="chip" data-pick="' + esc(t) + '" aria-pressed="' + chosen.has(ikey(t)) + '">' + esc(t) + '</button>').join('') +
+      custom.map(t => '<button type="button" class="chip custom" data-pick="' + esc(t) + '" aria-pressed="true" aria-label="Remove ' + esc(t) + '">' + esc(t) + ' <span aria-hidden="true">×</span></button>').join('') +
+      '</div><div class="hint interestcount">' + interestDraft.length + ' of ' + INTEREST_LIMIT + ' chosen</div>';
+    $$('[data-pick]', box).forEach(b => b.onclick = () => {
+      const t = b.dataset.pick;
+      if (interestDraft.some(x => ikey(x) === ikey(t))) interestDraft = interestDraft.filter(x => ikey(x) !== ikey(t));
+      else if (!addInterest(t)) return;
+      interestError('');
+      drawInterestPicker();
+    });
+  }
+  function interestError(msg) { const e = $('#interesterror'); if (e) { e.textContent = msg || ''; e.hidden = !msg; } }
+  function addInterest(raw) {
+    const S = window.FUMBLE_SHARED;
+    const v = S.validateInterests([String(raw || '')]);
+    if (v.error) { interestError(v.error); return false; }
+    if (!v.value.length) { interestError('Type an interest first.'); return false; }
+    const t = v.value[0];
+    if (interestDraft.some(x => ikey(x) === ikey(t))) { interestError('You already added ' + t + '.'); return false; }
+    if (interestDraft.length >= INTEREST_LIMIT) { interestError('You can add up to ' + INTEREST_LIMIT + ' interests.'); return false; }
+    interestDraft.push(t);
+    return true;
+  }
+  function bindInterestPicker() {
+    interestDraft = (Array.isArray(me.interests) ? me.interests : []).slice();
+    drawInterestPicker();
+    const input = $('#interestinput'), btn = $('#interestaddbtn');
+    if (!input || !btn) return;
+    const submit = () => {
+      if (!input.value.trim()) { interestError('Type an interest first.'); return; }
+      if (addInterest(input.value)) { input.value = ''; interestError(''); drawInterestPicker(); }
+      input.focus();
+    };
+    btn.onclick = submit;
+    input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
+  }
+
   async function renderProfile(msg) {
     const onboarding = state.onboarding;
     shell(topBar(onboarding ? '' : '<button class="iconbtn" id="logout">Log out</button>') +
@@ -750,6 +886,11 @@
       '<label for="pcity">City</label><input id="pcity" type="text" maxlength="60" value="' + esc(me.city || '') + '" placeholder="e.g. London">' +
       '<label>Children</label>' + chipsHtml('children', O.childrenStatus, [me.hasChildren || ''], false) +
       '<label>Relationship types I’m open to</label>' + chipsHtml('reltypes', O.relationshipTypes, me.relationshipTypes || [], true) + '<div class="hint">Pick any that fit, including ethical non-monogamy. Shown on your card.</div>' +
+      '<label id="interestslabel">Interests</label>' +
+      '<div class="hint" id="interestshint">Pick from the list or add your own (up to ' + INTEREST_LIMIT + '). They show as bubbles at the bottom of your profile, and people can tap them to find others who share them.</div>' +
+      '<div class="interestpicker" id="interestpicker"></div>' +
+      '<div class="interestadd"><input type="text" id="interestinput" maxlength="32" placeholder="Add your own interest" aria-label="Add your own interest" autocomplete="off"><button type="button" class="btn small" id="interestaddbtn">Add</button></div>' +
+      '<div class="error" id="interesterror" role="alert" hidden></div>' +
       '<label for="pbio">About you</label><textarea id="pbio" maxlength="600" placeholder="A few honest sentences. No need to be clever.">' + esc(me.bio || '') + '</textarea>' +
       O.prompts.map(p => '<label for="pp_' + p.id + '">' + esc(p.label) + '</label><textarea id="pp_' + p.id + '" rows="2" maxlength="300" data-prompt="' + p.id + '">' + esc((me.prompts || {})[p.id] || '') + '</textarea>').join('') +
       (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') +
@@ -758,6 +899,7 @@
       (onboarding ? '' : '<div style="margin-top:12px"><button class="btn ghost block" id="goprefs">Preferences</button></div>') +
       settingsHtml(), { nav: !onboarding });
     bindChips(root);
+    bindInterestPicker();
     drawPhotos();
     if ($('#logout')) $('#logout').onclick = async () => { await api.logout(); me = null; state.onboarding = false; renderWelcome(); };
     if ($('#goprefs')) $('#goprefs').onclick = () => go('prefs');
@@ -781,7 +923,7 @@
       const prompts = {};
       $$('[data-prompt]').forEach(i => { if (i.value.trim()) prompts[i.dataset.prompt] = i.value; });
       try {
-        const r = await api.updateProfile({ displayName: $('#pname').value, birthdate: $('#pdob').value || undefined, gender: chipValues('gender')[0] || '', city: $('#pcity').value, bio: $('#pbio').value, prompts, hasChildren: chipValues('children')[0] || '', relationshipTypes: chipValues('reltypes') });
+        const r = await api.updateProfile({ displayName: $('#pname').value, birthdate: $('#pdob').value || undefined, gender: chipValues('gender')[0] || '', city: $('#pcity').value, bio: $('#pbio').value, prompts, hasChildren: chipValues('children')[0] || '', relationshipTypes: chipValues('reltypes'), interests: interestDraft.slice() });
         me = r.user; toast('Profile saved.');
         if (onboarding) go('prefs'); else renderProfile();
       } catch (err) { renderProfile(err.message); }

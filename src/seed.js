@@ -22,10 +22,10 @@ async function addPhoto(db, userId, file, position) {
 async function insertProfile(db, p, email, passwordHash) {
   const ll = locate(p.city) || [null, null];
   const r = await db.run(
-    `INSERT INTO users (email,password_hash,is_demo,demo_key,display_name,birthdate,gender,city,lat,lng,bio,prompts,prefs,has_children,relationship_types,created_at)
-     VALUES (?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO users (email,password_hash,is_demo,demo_key,display_name,birthdate,gender,city,lat,lng,bio,prompts,prefs,has_children,relationship_types,interests,created_at)
+     VALUES (?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [email, passwordHash, p.key, p.name, p.birthdate, p.gender, p.city, ll[0], ll[1], p.bio || '',
-     JSON.stringify(p.prompts || {}), JSON.stringify(p.prefs || {}), p.hasChildren || '', JSON.stringify(p.relationshipTypes || []), now()]);
+     JSON.stringify(p.prompts || {}), JSON.stringify(p.prefs || {}), p.hasChildren || '', JSON.stringify(p.relationshipTypes || []), JSON.stringify(p.interests || []), now()]);
   await addPhoto(db, r.id, p.key + '.jpg', 0);
   if (fs.existsSync(path.join(DEMO_DIR, p.key + '-2.jpg'))) await addPhoto(db, r.id, p.key + '-2.jpg', 1);
   return r.id;
@@ -86,7 +86,21 @@ async function refreshDemoTraits(db) {
   return updated;
 }
 
-async function seedIfEmpty(db) { const r = await seed(db); await refreshDemoTraits(db); return r; }
+// Demo profiles seeded before interests existed still have an empty list.
+// Fill those in from the seed data, only while still empty, and only for seeded demo accounts.
+async function refreshDemoInterests(db) {
+  let updated = 0;
+  for (const p of [VIEWER, ...PROFILES]) {
+    if (!(p.interests || []).length) continue;
+    const r = await db.run(
+      "UPDATE users SET interests = ? WHERE " + DEMO_WHERE + " AND demo_key = ? AND (interests IS NULL OR interests = '' OR interests = '[]')",
+      [JSON.stringify(p.interests), p.key]);
+    updated += r.changes || 0;
+  }
+  return updated;
+}
+
+async function seedIfEmpty(db) { const r = await seed(db); await refreshDemoTraits(db); await refreshDemoInterests(db); return r; }
 
 // Seeded demo accounts only: flagged is_demo AND on the reserved demo domains
 // (demo login demo@fumble.app, profiles <key>@demo.fumble.app). Real accounts never match.
@@ -170,6 +184,7 @@ async function syncDemoRoster(db) {
     }
   }
   await refreshDemoTraits(db);
+  await refreshDemoInterests(db);
   return { present: true, added, refreshed };
 }
 
@@ -190,4 +205,4 @@ async function syncDemoRosterIfStale(db) {
   return r;
 }
 
-module.exports = { seed, seedIfEmpty, refreshDemoTraits, welcomeNewUser, demoStatus, clearDemo, syncDemoRoster, syncDemoRosterIfStale };
+module.exports = { seed, seedIfEmpty, refreshDemoTraits, refreshDemoInterests, welcomeNewUser, demoStatus, clearDemo, syncDemoRoster, syncDemoRosterIfStale };

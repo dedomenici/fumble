@@ -75,6 +75,11 @@
       'austin': [30.2672, -97.7431], 'chicago': [41.8781, -87.6298], 'toronto': [43.6532, -79.3832],
       'sydney': [-33.8688, 151.2093], 'melbourne': [-37.8136, 144.9631],
     },
+    // Curated interests people can pick from (they can also add their own).
+    interests: ['Live music', 'Film & cinema', 'Pub quizzes', 'Walking & hikes', 'Board games', 'Cooking', 'Art & galleries', 'Theatre',
+      'Cycling', 'Coffee snob', 'Books', 'Sci-fi', 'Comedy', 'Vinyl & records', 'Sea swimming', 'Photography', 'Dogs', 'Cats', 'Travel',
+      'Architecture', 'Gaming', 'Karaoke', 'Food markets', 'Podcasts'],
+    interestLimits: { min: 2, max: 32, count: 12 },
     defaultPrefs: { interestedIn: ['everyone'], ageMin: 18, ageMax: 99, lookingFor: [], maxDistanceKm: 0 },
   };
 });

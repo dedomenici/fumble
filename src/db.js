@@ -80,6 +80,8 @@ const ADDED_COLUMNS = [
   ['users', 'pref_children', "TEXT NOT NULL DEFAULT 'any'"],
   ['users', 'relationship_types', "TEXT NOT NULL DEFAULT '[]'"],
   ['users', 'pref_relationship_types', "TEXT NOT NULL DEFAULT '[]'"],
+  // Interests: JSON array of strings shown as clickable bubbles on profiles.
+  ['users', 'interests', "TEXT NOT NULL DEFAULT '[]'"],
 ];
 
 const CHAT_PHOTO_TTL_MS = 24 * 60 * 60e3;

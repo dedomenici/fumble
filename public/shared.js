@@ -166,6 +166,58 @@
     return true;
   }
 
+  // ---------- Interests ----------
+  // One interest: normalise, strip control characters, trim and collapse internal whitespace.
+  function cleanInterest(v) {
+    return String(v == null ? '' : v).normalize('NFKC')
+      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+  }
+  const interestKey = v => cleanInterest(v).toLowerCase();
+  const INTEREST_MIN = (O.interestLimits && O.interestLimits.min) || 2;
+  const INTEREST_MAX = (O.interestLimits && O.interestLimits.max) || 32;
+  const INTEREST_COUNT = (O.interestLimits && O.interestLimits.count) || 12;
+  // Curated interests keep their canonical casing when someone types them differently.
+  const curatedByKey = () => new Map((O.interests || []).map(x => [interestKey(x), x]));
+
+  // Stored JSON text (or an array) -> clean list of interest strings (lenient: drops bad entries).
+  function parseInterests(raw) {
+    let a = raw;
+    if (typeof raw === 'string') { try { a = JSON.parse(raw || '[]'); } catch { a = []; } }
+    if (!Array.isArray(a)) return [];
+    const r = validateInterests(a.filter(x => typeof x === 'string'), { lenient: true });
+    return r.value || [];
+  }
+
+  // Validate interests from a request. Trims, collapses spaces, 2–32 chars each, up to 12,
+  // de-duplicated case-insensitively (first spelling kept; curated ones use the list casing).
+  function validateInterests(v, opts = {}) {
+    if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return fail('Please send interests as a list.'); } }
+    if (!Array.isArray(v)) return fail('Please send interests as a list.');
+    const curated = curatedByKey();
+    const out = [], seen = new Set();
+    for (const item of v) {
+      if (typeof item !== 'string') { if (opts.lenient) continue; return fail('Each interest needs to be text.'); }
+      let t = cleanInterest(item).replace(/^#+\s*/, '').trim();
+      if (!t) continue;
+      if (t.length < INTEREST_MIN || t.length > INTEREST_MAX) {
+        if (opts.lenient) { if (t.length > INTEREST_MAX) t = t.slice(0, INTEREST_MAX).trim(); else continue; }
+        else return fail('Each interest needs to be between ' + INTEREST_MIN + ' and ' + INTEREST_MAX + ' characters.');
+      }
+      if (/[<>]/.test(t)) { if (opts.lenient) continue; return fail('Interests cannot contain < or >.'); }
+      const k = t.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(curated.get(k) || t);
+    }
+    if (out.length > INTEREST_COUNT) {
+      if (opts.lenient) out.length = INTEREST_COUNT;
+      else return fail('You can add up to ' + INTEREST_COUNT + ' interests.');
+    }
+    return { value: out };
+  }
+  const hasInterest = (raw, tag) => { const k = interestKey(tag); return !!k && parseInterests(raw).some(x => interestKey(x) === k); };
+
   function parsePrefs(raw) {
     let p = {};
     try { p = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {}); } catch {}
@@ -222,5 +274,5 @@
     return !!(u.display_name && u.birthdate && u.gender && photoCount > 0);
   }
 
-  return { ageFrom, locate, distanceKm, validateSignup, validateProfile, validatePrefs, parsePrefs, compatible, profileComplete, parseRelTypes, hasChildrenOf, prefChildrenOf, validateProfileExtras, validatePrefExtras, matchesExtras };
+  return { ageFrom, locate, distanceKm, validateSignup, validateProfile, validatePrefs, parsePrefs, compatible, profileComplete, parseRelTypes, hasChildrenOf, prefChildrenOf, validateProfileExtras, validatePrefExtras, matchesExtras, cleanInterest, interestKey, parseInterests, validateInterests, hasInterest };
 });

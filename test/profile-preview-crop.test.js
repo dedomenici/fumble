@@ -142,7 +142,7 @@ test('UI: View profile button, preview modal, crop modal and static preview supp
   assert.match(js, /api\.replacePhoto\(/);
   assert.match(js, /id="cropzoom" min="1" max="3"/);
   assert.match(css, /\.cropframe \{[^}]*touch-action: none/);
-  assert.match(css, /aspect-ratio: 4 \/ 5/);
+  assert.match(css, /\.cropframe \{ aspect-ratio: 4 \/ 3/);
   assert.match(img, /cropToFile/);
   for (const f of ['public/js/api.js', 'public/js/local-api.js']) assert.match(fs.readFileSync(path.join(root, f), 'utf8'), /replacePhoto/, f);
 });

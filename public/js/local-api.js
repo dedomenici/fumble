@@ -65,6 +65,9 @@
       if (u.pref_relationship_types == null) u.pref_relationship_types = [];
       const t = u.is_demo && u.demo_key && demoTraits[u.demo_key];
       if (t && u.has_children === '' && !(u.relationship_types || []).length) { u.has_children = t.hasChildren || ''; u.relationship_types = (t.relationshipTypes || []).slice(); }
+      // Demo profiles saved before interests existed get their seed interests (only while empty). Real accounts are never touched.
+      if (u.interests == null) u.interests = [];
+      if (t && isDemoAccount(u) && !(u.interests || []).length && (t.interests || []).length) u.interests = t.interests.slice();
     }
     for (const u of db.users) { if (u.invite_quota == null) u.invite_quota = 5; if (u.is_admin == null) u.is_admin = 0; if (u.invited_by_user_id == null) u.invited_by_user_id = null; }
   }
@@ -103,7 +106,7 @@
       id, email, password_hash: pwHash, is_demo: isDemo ? 1 : 0, demo_key: p.key || null,
       display_name: p.name || '', birthdate: p.birthdate || null, gender: p.gender || null, city: p.city || '',
       lat: ll ? ll[0] : null, lng: ll ? ll[1] : null, bio: p.bio || '',       prompts: p.prompts || {}, prefs: p.prefs || {}, invite_quota: 5, is_admin: 0, invited_by_user_id: null,
-      has_children: p.hasChildren || '', relationship_types: (p.relationshipTypes || []).slice(), pref_children: 'any', pref_relationship_types: [],
+      has_children: p.hasChildren || '', relationship_types: (p.relationshipTypes || []).slice(), pref_children: 'any', pref_relationship_types: [], interests: (p.interests || []).slice(),
       photos: p.key ? demoPhotos(p.key, p.photos || 1) : [], created_at: now(),
     };
   }
@@ -201,7 +204,7 @@
   async function publicProfile(u) {
     return { id: u.id, displayName: u.display_name, age: S.ageFrom(u.birthdate), gender: u.gender, city: u.city, bio: u.bio,
       prompts: clone(u.prompts || {}), lookingFor: S.parsePrefs(u.prefs).lookingFor,
-      hasChildren: S.hasChildrenOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types), photos: await photosOf(u) };
+      hasChildren: S.hasChildrenOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types), interests: S.parseInterests(u.interests), photos: await photosOf(u) };
   }
   async function meProfile(u) {
     return Object.assign(await publicProfile(u), { email: u.email, birthdate: u.birthdate, prefs: S.parsePrefs(u.prefs), profileComplete: S.profileComplete(u, u.photos.length), isAdmin: !!u.is_admin,
@@ -275,6 +278,11 @@
       const x = S.validateProfileExtras(body);
       if (x.error) throw err(400, x.error);
       const val = Object.assign({}, v.value, x.value);
+      if (body.interests !== undefined) {
+        const it = S.validateInterests(body.interests);
+        if (it.error) throw err(400, it.error);
+        val.interests = it.value;
+      }
       if (val.prompts !== undefined) val.prompts = JSON.parse(val.prompts);
       if (val.relationship_types !== undefined) val.relationship_types = JSON.parse(val.relationship_types);
       Object.assign(u, val); save();
@@ -360,6 +368,37 @@
       out.sort((a, b) => a._liked - b._liked);
       out.forEach(p => delete p._liked);
       return { candidates: out, profileComplete: S.profileComplete(u, u.photos.length), canUndo: undoCheck(u.id).ok };
+    },
+    // Everyone else who shares an interest, nearest first (known distance, then same city, then the rest).
+    // Excludes you and anyone blocked in either direction. Mirrors GET /api/interests/profiles.
+    async interestProfiles(tag) {
+      const u = me();
+      const t = S.cleanInterest(tag).replace(/^#+\s*/, '').trim();
+      if (!t) throw err(400, 'Choose an interest.');
+      const blocked = blockedIds(u.id);
+      const cityKey = c => String(c || '').toLowerCase().split(',')[0].trim();
+      const myCity = cityKey(u.city);
+      const out = [];
+      for (const c of db.users) {
+        if (c.id === u.id || blocked.has(c.id) || c.suspended || !c.photos.length) continue;
+        if (!S.hasInterest(c.interests, t)) continue;
+        const p = await publicProfile(c);
+        const d = S.distanceKm(u, c);
+        p.distanceKm = d == null ? null : Math.round(d);
+        p.distanceMiles = d == null ? null : Math.round(d * 0.621371);
+        p.sameCity = !!(myCity && cityKey(c.city) === myCity);
+        const m = db.matches.find(m => (m.a === u.id && m.b === c.id) || (m.b === u.id && m.a === c.id));
+        p.matchId = m ? m.id : null; p.matched = !!m;
+        const sw = db.swipes.find(s => s.from === u.id && s.to === c.id);
+        p.swiped = sw ? sw.direction : null;
+        p._rank = d != null ? 0 : p.sameCity ? 1 : 2;
+        p._d = d == null ? Infinity : d;
+        out.push(p);
+      }
+      out.sort((a, b) => a._rank - b._rank || a._d - b._d || String(a.displayName).localeCompare(String(b.displayName)));
+      out.forEach(p => { delete p._rank; delete p._d; });
+      const shared = out.length ? (out[0].interests.find(x => S.interestKey(x) === S.interestKey(t)) || t) : t;
+      return { tag: shared, count: out.length, profiles: out };
     },
     async swipe(userId, direction) {
       const u = me();

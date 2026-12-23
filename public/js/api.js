@@ -75,6 +75,7 @@
       reorderPhotos: ids => req('PUT', '/api/me/photos/order', { ids }).then(fixPhotos),
       replacePhoto: (id, file) => { const fd = new FormData(); fd.append('photo', file, file.name || 'photo.jpg'); return req('PUT', '/api/me/photos/' + encodeURIComponent(id), fd, true).then(fixPhotos); },
       discover: () => req('GET', '/api/discover').then(fixPhotos),
+      interestProfiles: tag => req('GET', '/api/interests/profiles?tag=' + encodeURIComponent(tag)).then(fixPhotos),
       swipe: (userId, direction) => req('POST', '/api/swipe', { userId, direction }).then(fixPhotos),
       resetPasses: () => req('POST', '/api/discover/reset-passes'),
       undoSwipe: () => req('POST', '/api/swipes/undo', {}).then(fixPhotos),

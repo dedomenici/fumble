@@ -63,7 +63,7 @@ async function flow(browser, url, label, shots) {
       const f = document.getElementById('cropframe'); const b = f.getBoundingClientRect();
       return { ratio: b.width / b.height, ta: getComputedStyle(f).touchAction, min: document.getElementById('cropzoom').min, max: document.getElementById('cropzoom').max, inView: b.left >= 0 && b.right <= document.documentElement.clientWidth };
     });
-    check(label + ': crop frame is 4:5 portrait (' + geo.ratio.toFixed(3) + '), touch-action none (' + geo.ta + '), zoom 1–3×, fits screen', Math.abs(geo.ratio - 0.8) < 0.02 && geo.ta === 'none' && geo.min === '1' && geo.max === '3' && geo.inView);
+    check(label + ': crop frame is 4:3 landscape (' + geo.ratio.toFixed(3) + '), touch-action none (' + geo.ta + '), zoom 1–3×, fits screen', Math.abs(geo.ratio - 4 / 3) < 0.03 && geo.ta === 'none' && geo.min === '1' && geo.max === '3' && geo.inView);
     return true;
   };
   const input = await page.$('#photofile');
@@ -95,6 +95,18 @@ async function flow(browser, url, label, shots) {
   await page.type('#pcity', 'London');
   await page.type('#pbio', 'Testing the app. I like long walks and honest bios.');
   await page.type('#pp_done', 'Being treated like a product.');
+  // Interests: pick from the list + add a custom one (Enter key), duplicates ignored
+  check('profile: interests picker with curated list (' + (await page.$$('#interestpicker [data-pick]')).length + ' options)', (await page.$$('#interestpicker [data-pick]')).length >= 24);
+  await page.click('#interestpicker [data-pick="Books"]');
+  await page.click('#interestpicker [data-pick="Film & cinema"]');
+  await page.type('#interestinput', '  pottery   classes ');
+  await page.keyboard.press('Enter');
+  await page.type('#interestinput', 'POTTERY CLASSES');
+  await page.click('#interestaddbtn');
+  const picked = await page.$$eval('#interestpicker .chip[aria-pressed="true"]', els => els.map(e => e.textContent.replace(/\s*×$/, '').trim()));
+  check('profile: interests picked + custom added once (' + picked.join(', ') + ')', JSON.stringify(picked) === JSON.stringify(['Film & cinema', 'Books', 'pottery classes']) && !!(await page.$('#profileform')));
+  const tile = await page.$eval('#photos .ph[data-id]', el => { const b = el.getBoundingClientRect(); return b.width / b.height; });
+  check('profile setup: photo tiles are 4:3 (' + tile.toFixed(3) + ')', Math.abs(tile - 4 / 3) < 0.03);
   if (shots) await page.screenshot({ path: path.join(OUT, shots + '-profile.png'), fullPage: true });
   await page.click('#profileform button[type=submit]');
   await page.waitForSelector('#prefsform');
@@ -140,6 +152,40 @@ async function flow(browser, url, label, shots) {
     check('pass button moves to the next person', before !== after);
   }
   if (shots) await page.screenshot({ path: path.join(OUT, shots + '-discover.png') });
+  // Interests on Discover cards: bubbles at the bottom, no duplicate gender / looking-for bubbles
+  const dc = await page.evaluate(() => {
+    const card = document.querySelector('.deck .card.top'); if (!card) return null;
+    const info = card.querySelector('.info'); info.scrollTop = info.scrollHeight;
+    const ph = card.querySelector('.photo').getBoundingClientRect();
+    return { interests: [...card.querySelectorAll('.interest[data-interest]')].map(b => b.textContent), previewBadges: card.querySelectorAll('.previewbadges').length, ratio: ph.width / ph.height, id: card.dataset.id };
+  });
+  check('discover: card shows interest bubbles (' + (dc && dc.interests.join(', ')) + ')', !!dc && dc.interests.length > 0);
+  check('discover: card photo is 4:3 (' + (dc && dc.ratio.toFixed(3)) + ')', !!dc && Math.abs(dc.ratio - 4 / 3) < 0.03);
+  if (dc && dc.interests.length) {
+    const tag = dc.interests[0];
+    await page.click('.deck .card.top .interest[data-interest]');
+    await page.waitForSelector('#interestsheet', { timeout: 5000 }).catch(() => {});
+    await page.waitForFunction(() => { const s = document.getElementById('interestsub'); return s && !/Finding/.test(s.textContent); }, { timeout: 5000 }).catch(() => {});
+    const sh = await page.evaluate(() => {
+      const o = document.getElementById('interestsheet'); if (!o) return null;
+      return { title: o.querySelector('#interesttitle').textContent, people: [...o.querySelectorAll('.interestperson')].map(b => b.querySelector('.ip-name').textContent.trim() + ' | ' + b.querySelector('.ip-meta').textContent.trim()), top: document.querySelector('.deck .card.top') && document.querySelector('.deck .card.top').dataset.id };
+    });
+    check('interest sheet opens for "' + tag + '" (' + (sh && sh.title) + '): ' + (sh ? sh.people.join('; ') : ''), !!sh && sh.title.toLowerCase().startsWith(tag.toLowerCase()) && sh.people.length >= 1);
+    check('tapping an interest bubble does not swipe the card', !!sh && sh.top === dc.id);
+    const kms = (sh ? sh.people : []).map(t => { const m = /(\d+) km away/.exec(t); return m ? Number(m[1]) : (/under 1 km/.test(t) ? 0 : null); }).filter(x => x != null);
+    check('interest sheet lists people nearest first (' + kms.join(', ') + ' km)', kms.every((v, i) => i === 0 || kms[i - 1] <= v));
+    if (shots) { await sleep(300); await page.screenshot({ path: path.join(OUT, shots + '-interest.png') }); }
+    if (sh && sh.people.length) {
+      await page.click('#interestsheet .interestperson');
+      await page.waitForSelector('.interestprofile .card', { timeout: 5000 }).catch(() => {});
+      const ip = await page.evaluate(() => { const o = document.querySelector('.interestprofile'); if (!o) return null; const ph = o.querySelector('.photo').getBoundingClientRect(); return { name: o.querySelector('.card .name').textContent.trim(), action: !!(o.querySelector('#iplike') || o.querySelector('#ipchat')), ratio: ph.width / ph.height, interests: o.querySelectorAll('.interest').length }; });
+      check('interest sheet: tapping a person shows their full card with an action (' + (ip && ip.name) + '), 4:3 photo (' + (ip && ip.ratio.toFixed(3)) + ')', !!ip && ip.action && Math.abs(ip.ratio - 4 / 3) < 0.03);
+      if (ip) { await page.click('.interestprofile #ipclose'); await sleep(150); }
+    }
+    if (await page.$('#interestclose')) { await page.click('#interestclose'); await sleep(150); }
+    check('interest sheet closes', !(await page.$('#interestsheet')) && !(await page.$('.interestprofile')));
+  }
+
   await page.click('.nav button[data-view=profile]');
   await page.waitForSelector('#profileform');
   // View profile preview
@@ -151,6 +197,10 @@ async function flow(browser, url, label, shots) {
     const card = o.querySelector('.card');
     return { name: card.querySelector('.name').textContent.trim(), photos: card.querySelectorAll('.dots i').length, report: !!o.querySelector('.reportflag'), actions: !!o.querySelector('.round'), close: !!o.querySelector('#previewclose'), badges: o.querySelectorAll('.previewbadges .badge').length, bio: !!card.querySelector('.bio'), src: card.querySelector('.photo img').getAttribute('src') };
   });
+  const pv2 = await page.evaluate(() => { const o = document.getElementById('profilepreview'); if (!o) return null; const ph = o.querySelector('.photo').getBoundingClientRect(); return { interests: [...o.querySelectorAll('.interest[data-interest]')].map(b => b.textContent), ratio: ph.width / ph.height, badges: [...o.querySelectorAll('.badges .badge')].map(b => b.textContent) }; });
+  check('preview: saved interests show as bubbles (' + (pv2 && pv2.interests.join(', ')) + ')', !!pv2 && JSON.stringify(pv2.interests) === JSON.stringify(['Books', 'Film & cinema', 'pottery classes']));
+  check('preview: no duplicate gender / looking-for bubbles (' + (pv2 && pv2.badges.join(', ')) + ')', !!pv2 && !pv2.badges.some(b => /^(Woman|Man|Non-binary)$/.test(b.trim()) || /^Looking for:/.test(b.trim())));
+  check('preview: photo is 4:3 (' + (pv2 && pv2.ratio.toFixed(3)) + ')', !!pv2 && Math.abs(pv2.ratio - 4 / 3) < 0.03);
   check('preview: modal shows own card (' + (pv && pv.name) + ') with bio, no Report / Pass / Like, Close button', !!pv && /^Casey/.test(pv.name) && pv.bio && !pv.report && !pv.actions && pv.close);
   if (pv && pv.photos > 1) {
     await page.click('#profilepreview .tap.next');

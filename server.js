@@ -2,12 +2,14 @@
 const config = require('./src/config');
 const { openDb } = require('./src/db');
 const { createApp } = require('./src/app');
-const { seedIfEmpty, refreshDemoTraits, syncDemoRosterIfStale } = require('./src/seed');
+const { seedIfEmpty, refreshDemoTraits, refreshDemoInterests, syncDemoRosterIfStale } = require('./src/seed');
 
 (async () => {
   const db = await openDb();
   // Give already-seeded demo profiles their children / relationship-type details (only while still unset).
   await refreshDemoTraits(db).catch(e => console.error('demo trait refresh failed:', e && e.message));
+  // Give already-seeded demo profiles their interests (only while still empty).
+  await refreshDemoInterests(db).catch(e => console.error('demo interests refresh failed:', e && e.message));
   // Refresh demo photos and add newly introduced demo profiles (once per change; never touches real accounts).
   await syncDemoRosterIfStale(db).catch(e => console.error('demo roster sync failed:', e && e.message));
   if (config.autoSeed) {

@@ -25,7 +25,7 @@ const sha = v => crypto.createHash('sha256').update(String(v)).digest();
 const safeEq = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
 // A throwaway hash so login takes the same time whether or not the email exists (no timing-based enumeration).
 const dummyHashPromise = hashPassword(crypto.randomBytes(16).toString('hex'));
-const PROFILE_COLS = new Set(['display_name', 'birthdate', 'gender', 'city', 'lat', 'lng', 'bio', 'prompts', 'has_children', 'relationship_types']);
+const PROFILE_COLS = new Set(['display_name', 'birthdate', 'gender', 'city', 'lat', 'lng', 'bio', 'prompts', 'has_children', 'relationship_types', 'interests']);
 const PREF_EXTRA_COLS = ['pref_children', 'pref_relationship_types'];
 
 function createApp(db, opts = {}) {
@@ -183,6 +183,7 @@ function createApp(db, opts = {}) {
       id: u.id, displayName: u.display_name, age: S.ageFrom(u.birthdate), gender: u.gender, city: u.city,
       bio: u.bio, prompts: parseJson(u.prompts, {}), lookingFor: S.parsePrefs(u.prefs).lookingFor,
       hasChildren: S.hasChildrenOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types),
+      interests: S.parseInterests(u.interests),
       photos: await photosOf(u.id),
     };
   }
@@ -295,6 +296,12 @@ function createApp(db, opts = {}) {
     const x = S.validateProfileExtras(body);
     if (x.error) return x;
     const cols = {};
+    const rawInterests = body.interests;
+    if (rawInterests !== undefined) {
+      const it = S.validateInterests(rawInterests);
+      if (it.error) return it;
+      cols.interests = JSON.stringify(it.value);
+    }
     for (const [c, val] of Object.entries(Object.assign({}, v.value, x.value))) if (PROFILE_COLS.has(c)) cols[c] = val;
     return { cols };
   }
@@ -442,6 +449,49 @@ function createApp(db, opts = {}) {
     out.sort((a, b) => a._liked - b._liked);
     out.forEach(p => delete p._liked);
     res.json({ candidates: out, profileComplete: S.profileComplete(me, (await photosOf(me.id)).length), canUndo: await canUndo(me.id) });
+  }));
+
+
+  // ---------- Interests ----------
+  // Everyone else who shares an interest, nearest first:
+  //  1. profiles with a known distance (Haversine, from coordinates), closest first,
+  //  2. then profiles in the same city / location (by name) when distance is unknown,
+  //  3. then everyone else.
+  // Excludes you, suspended accounts, and anyone blocked in either direction.
+  const cityKey = c => String(c || '').toLowerCase().split(',')[0].trim();
+  app.get('/api/interests/profiles', authenticate, limitBy(lim.writes, userOrIp), wrap(async (req, res) => {
+    const me = req.user;
+    const tag = S.cleanInterest(typeof req.query.tag === 'string' ? req.query.tag : '').replace(/^#+\s*/, '').trim();
+    if (!tag) return res.status(400).json({ error: 'Choose an interest.' });
+    if (tag.length > 64) return res.status(400).json({ error: 'That interest is too long.' });
+    const rows = await db.all(
+      'SELECT * FROM users WHERE id != ? AND COALESCE(suspended, 0) = 0' +
+      ' AND id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?) AND id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id = ?)',
+      [me.id, me.id, me.id]);
+    const myMatches = new Map();
+    for (const m of await db.all('SELECT id, user_a, user_b FROM matches WHERE user_a = ? OR user_b = ?', [me.id, me.id])) myMatches.set(m.user_a === me.id ? m.user_b : m.user_a, m.id);
+    const mySwipes = new Map((await db.all('SELECT to_id, direction FROM swipes WHERE from_id = ?', [me.id])).map(r => [r.to_id, r.direction]));
+    const myCity = cityKey(me.city);
+    const out = [];
+    for (const c of rows) {
+      if (!S.hasInterest(c.interests, tag)) continue;
+      const p = await publicProfile(c);
+      if (!p.photos.length) continue;
+      const d = S.distanceKm(me, c);
+      p.distanceKm = d == null ? null : Math.round(d);
+      p.distanceMiles = d == null ? null : Math.round(d * 0.621371);
+      p.sameCity = !!(myCity && cityKey(c.city) === myCity);
+      p.matchId = myMatches.get(c.id) || null;
+      p.matched = !!p.matchId;
+      p.swiped = mySwipes.get(c.id) || null;
+      p._rank = d != null ? 0 : p.sameCity ? 1 : 2;
+      p._d = d == null ? Infinity : d;
+      out.push(p);
+    }
+    out.sort((a, b) => a._rank - b._rank || a._d - b._d || String(a.displayName).localeCompare(String(b.displayName)));
+    out.forEach(p => { delete p._rank; delete p._d; });
+    const shared = out.length ? (out[0].interests.find(x => S.interestKey(x) === S.interestKey(tag)) || tag) : tag;
+    res.json({ tag: shared, count: out.length, profiles: out });
   }));
 
   // ---------- Blocks ----------
@@ -812,6 +862,7 @@ function createApp(db, opts = {}) {
       gender: u.gender, location: u.city, city: u.city, bio: u.bio, prompts: parseJson(u.prompts, {}), preferences: S.parsePrefs(u.prefs),
       hasChildren: S.hasChildrenOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types),
       prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types),
+      interests: S.parseInterests(u.interests),
       photos, isAdmin: !!u.is_admin, isDemo: !!u.is_demo,
       invitedByUserId: u.invited_by_user_id || null, invitedByName: inviter ? inviter.display_name : null,
       inviteQuota: u.is_admin ? null : (u.invite_quota == null ? defaultQuota : u.invite_quota), invitesUnlimited: !!u.is_admin,
