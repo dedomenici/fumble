@@ -129,6 +129,17 @@ test('photo upload (multipart), reorder, delete, and serving behind the gate', a
   const bad = new FormData();
   bad.append('photos', new Blob([Buffer.from('not an image')], { type: 'image/png' }), 'x.png');
   assert.equal((await c('POST', '/api/me/photos', bad)).status, 415);
+  // photo cap: 5 per user
+  const fd3 = new FormData();
+  for (let i = 0; i < 4; i++) fd3.append('photos', new Blob([PNG], { type: 'image/png' }), 'p' + i + '.png');
+  const up3 = await c('POST', '/api/me/photos', fd3);
+  assert.equal(up3.status, 201);
+  assert.equal(up3.data.photos.length, 5);
+  const fd4 = new FormData();
+  fd4.append('photos', new Blob([PNG], { type: 'image/png' }), 'sixth.png');
+  const up4 = await c('POST', '/api/me/photos', fd4);
+  assert.equal(up4.status, 400);
+  assert.match(up4.data.error, /up to 5 photos/);
   // another user cannot delete my photo
   const other = await unlocked();
   await signup(other, 'other@example.com');

@@ -129,11 +129,11 @@
     // Shrink uploads so IndexedDB stays small, and re-encode (drops EXIF/GPS).
     try {
       const bmp = await createImageBitmap(file);
-      const scale = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
+      const scale = Math.min(1, 800 / Math.max(bmp.width, bmp.height));
       const c = document.createElement('canvas');
       c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
       c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-      return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.86));
+      return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.72));
     } catch { return file; }
   }
 
@@ -184,10 +184,10 @@
     async uploadPhotos(files) {
       const u = me();
       if (!files.length) throw err(400, 'No photo received.');
-      if (u.photos.length + files.length > 6) throw err(400, 'You can have up to 6 photos.');
+      if (u.photos.length + files.length > 5) throw err(400, 'You can have up to 5 photos.');
       for (const f of files) {
-        if (!/^image\/(jpeg|png|webp)$/.test(f.type)) throw err(415, 'Please upload a JPEG, PNG or WebP image.');
-        const blob = await resizeImage(f);
+        if (f.type && !/^image\//.test(f.type)) throw err(415, 'Please upload an image.');
+        const blob = f.type === 'image/jpeg' && f.size <= 200 * 1024 ? f : await resizeImage(f);
         const key = uid();
         await idbOp('readwrite', st => st.put(blob, key));
         u.photos.push({ id: key, blobKey: key });

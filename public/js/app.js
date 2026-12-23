@@ -237,7 +237,7 @@
   function showMatch(match) {
     const o = document.createElement('div');
     o.className = 'overlay'; o.id = 'matchoverlay'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true');
-    const colors = ['#0d6662', '#d9a441', '#5aa9a1', '#c4553b'];
+    const colors = ['#0b6b6f', '#14b8a6', '#ffd23f', '#f97316', '#e0417a'];
     let conf = '';
     for (let i = 0; i < 26; i++) conf += '<i class="confetti" style="left:' + Math.random() * 100 + '%;background:' + colors[i % 4] + ';animation-delay:' + (Math.random() * .5) + 's"></i>';
     o.innerHTML = '<div class="match">' + conf + '<h2>' + esc(B.matchTitle || "It's a match!") + '</h2>' +
@@ -328,8 +328,8 @@
     shell(topBar(onboarding ? '' : '<button class="iconbtn" id="logout">Log out</button>') +
       '<h2 class="section-title">' + (onboarding ? 'Make yourself at home' : 'Your profile') + '</h2>' +
       (onboarding ? '<p class="hint">Add a photo and a few details, then set your preferences.</p>' : '') +
-      '<h3 style="margin-top:14px">Photos</h3><p class="hint">Up to 6. The first one is your main photo. Use ‹ › to reorder.</p><div class="photos" id="photos"></div>' +
-      '<input type="file" id="photofile" accept="image/jpeg,image/png,image/webp" multiple hidden>' +
+      '<h3 style="margin-top:14px">Photos</h3><p class="hint">Up to 5. The first one is your main photo. Use ‹ › to reorder.</p><div class="photos" id="photos"></div>' +
+      '<input type="file" id="photofile" accept="image/*" multiple hidden>' +
       '<form id="profileform" novalidate>' +
       '<label for="pname">Display name</label><input id="pname" type="text" maxlength="40" value="' + esc(me.displayName) + '">' +
       '<label for="pdob">Date of birth</label><input id="pdob" type="date" value="' + esc(me.birthdate || '') + '">' +
@@ -348,9 +348,14 @@
     if ($('#goprefs')) $('#goprefs').onclick = () => go('prefs');
     bindSettings();
     $('#photofile').onchange = async e => {
-      const files = [...e.target.files];
+      let files = [...e.target.files];
       if (!files.length) return;
+      const room = 5 - (me.photos || []).length;
+      if (room <= 0) { toast('You can have up to 5 photos.'); e.target.value = ''; return; }
+      if (files.length > room) { files.splice(room); toast('Only ' + room + ' more photo' + (room === 1 ? '' : 's') + ' fit (5 max).'); }
       showPendingPreviews(files);
+      try { files = await Promise.all(files.map(f => window.FumbleImage.compressPhoto(f))); }
+      catch (err) { toast(err.message); drawPhotos(); e.target.value = ''; return; }
       try { const r = await api.uploadPhotos(files); me.photos = r.photos; toast(files.length > 1 ? 'Photos added.' : 'Photo added.'); }
       catch (err) { toast(err.message); }
       drawPhotos(); e.target.value = '';
@@ -376,7 +381,7 @@
     box.innerHTML = ps.map((p, i) => '<div class="ph" data-id="' + esc(p.id) + '"><img src="' + esc(p.url) + '" alt="Your photo ' + (i + 1) + '">' + (i === 0 ? '<span class="first">Main</span>' : '') +
       '<button class="del" data-del="' + esc(p.id) + '" aria-label="Delete photo ' + (i + 1) + '">✕</button>' +
       '<div class="ctrls"><button data-move="-1" aria-label="Move photo ' + (i + 1) + ' earlier" ' + (i === 0 ? 'disabled' : '') + '>‹</button><button data-move="1" aria-label="Move photo ' + (i + 1) + ' later" ' + (i === ps.length - 1 ? 'disabled' : '') + '>›</button></div></div>').join('') +
-      (ps.length < 6 ? '<button class="ph add" id="addphoto" aria-label="Add photos">+</button>' : '');
+      (ps.length < 5 ? '<button class="ph add" id="addphoto" aria-label="Add photos">+</button>' : '');
     if ($('#addphoto')) $('#addphoto').onclick = () => $('#photofile').click();
     $$('[data-del]', box).forEach(b => b.onclick = async () => { try { me.photos = (await api.deletePhoto(b.dataset.del)).photos; toast('Photo deleted.'); } catch (e) { toast(e.message); } drawPhotos(); });
     $$('[data-move]', box).forEach(b => b.onclick = async () => {

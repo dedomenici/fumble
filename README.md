@@ -17,7 +17,7 @@ The site is behind a password gate.
 
 - **Site password gate** before anything else (server-checked cookie on the Node server; SHA-256 check in the browser for the static preview).
 - **Accounts:** sign up, log in, log out. Passwords hashed with \`crypto.scrypt\`; sessions in an httpOnly cookie (or a bearer token for cross-site use).
-- **Photos:** upload several profile photos (multipart on the server, stored in the database with EXIF/GPS metadata stripped), with preview, delete and reorder.
+- **Photos:** upload up to 5 profile photos (multipart on the server, stored in the database with EXIF/GPS metadata stripped), with preview, delete and reorder. Photos are compressed in the browser before upload to low-res JPEG (max ~800 px, ~80–120 KB or less) to keep storage and bandwidth tiny.
 - **Profile:** display name, date of birth, gender, city, bio, and five grounded prompts ("What I'm done with on dating apps", "A good Sunday, for me, looks like", …).
 - **Preferences:** interested in, age range, looking for, distance.
 - **Discover:** swipe cards with touch or mouse drag, plus accessible Pass / Like buttons and arrow keys. Filtered by both people's preferences. Mutual likes make a match, with an "It's a fumble!" moment.

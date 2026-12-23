@@ -36,7 +36,7 @@ module.exports = {
   gateSecret: process.env.GATE_SECRET || '',
   gateToken: crypto.createHmac('sha256', process.env.GATE_SECRET || 'fumble-gate').update('gate:' + sitePassword).digest('hex'),
   sessionDays: 90,
-  maxPhotos: 6,
+  maxPhotos: 5,
   maxPhotoBytes: 3 * 1024 * 1024,
   isProd: process.env.NODE_ENV === 'production',
 };
