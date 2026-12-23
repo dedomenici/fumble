@@ -128,6 +128,9 @@ textarea { min-height: 96px; resize: vertical; }
 .tabs button { border: 0; background: none; padding: 10px; border-radius: 999px; font-weight: 700; color: var(--ink-2); }
 .tabs button[aria-selected="true"] { background: var(--surface); color: var(--teal); box-shadow: var(--shadow-sm); }
 .demo-note { font-size: 13px; color: var(--ink-2); background: var(--surface-2); border-radius: 14px; padding: 12px 14px; margin-top: 16px; }
+.debugbtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.btn.danger { color: #a3261e; border-color: #e7b4af; }
+.debugkv code { font-family: ui-monospace, monospace; font-size: 12.5px; word-break: break-all; }
 .demo-note code { font-family: ui-monospace, monospace; font-size: 12.5px; background: var(--yellow-soft); padding: 1px 5px; border-radius: 6px; }
 
 /* discover cards */

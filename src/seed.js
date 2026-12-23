@@ -74,6 +74,41 @@ async function seed(db, { force = false } = {}) {
 
 async function seedIfEmpty(db) { return seed(db); }
 
+// Seeded demo accounts only: flagged is_demo AND on the reserved demo domains
+// (demo login demo@fumble.app, profiles <key>@demo.fumble.app). Real accounts never match.
+const DEMO_WHERE = "is_demo = 1 AND (lower(email) LIKE '%@fumble.app' OR lower(email) LIKE '%@demo.fumble.app')";
+
+async function demoStatus(db) {
+  const demoUsers = (await db.get('SELECT COUNT(*) AS n FROM users WHERE ' + DEMO_WHERE)).n;
+  const viewer = await db.get('SELECT id FROM users WHERE ' + DEMO_WHERE + ' AND email = ?', [VIEWER.email]);
+  return { demoUsers, demoLoginAvailable: !!viewer };
+}
+
+// Removes ONLY seeded demo accounts and everything that hangs off them. Real accounts are never touched.
+async function clearDemo(db) {
+  const ids = (await db.all('SELECT id FROM users WHERE ' + DEMO_WHERE)).map(r => Number(r.id));
+  if (!ids.length) return { removed: 0 };
+  const stmts = [];
+  for (const id of ids) {
+    stmts.push(
+      ['DELETE FROM messages WHERE match_id IN (SELECT id FROM matches WHERE user_a = ? OR user_b = ?)', [id, id]],
+      ['DELETE FROM matches WHERE user_a = ? OR user_b = ?', [id, id]],
+      ['DELETE FROM swipes WHERE from_id = ? OR to_id = ?', [id, id]],
+      ['DELETE FROM photos WHERE user_id = ?', [id]],
+      ['DELETE FROM sessions WHERE user_id = ?', [id]],
+      ['DELETE FROM mod_messages WHERE user_id = ?', [id]],
+      ['UPDATE mod_messages SET sender_id = NULL WHERE sender_id = ?', [id]],
+      ['DELETE FROM invites WHERE created_by_user_id = ? AND used_at IS NULL', [id]],
+      ['UPDATE invites SET created_by_user_id = NULL WHERE created_by_user_id = ?', [id]],
+      ['UPDATE invites SET used_by_user_id = NULL WHERE used_by_user_id = ?', [id]],
+      ['UPDATE users SET invited_by_user_id = NULL WHERE invited_by_user_id = ?', [id]],
+      ['DELETE FROM users WHERE id = ? AND ' + DEMO_WHERE, [id]],
+    );
+  }
+  await db.batch(stmts);
+  return { removed: ids.length };
+}
+
 // Called after a real sign-up so matching + chat can be tried immediately.
 async function welcomeNewUser(db, userId) {
   const demos = await db.all("SELECT id, demo_key FROM users WHERE is_demo = 1 AND demo_key IS NOT NULL");
@@ -87,4 +122,4 @@ async function welcomeNewUser(db, userId) {
   }
 }
 
-module.exports = { seed, seedIfEmpty, welcomeNewUser };
+module.exports = { seed, seedIfEmpty, welcomeNewUser, demoStatus, clearDemo };

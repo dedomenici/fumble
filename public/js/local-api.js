@@ -108,6 +108,41 @@
     }
   }
 
+  // Seeded demo accounts only (is_demo on the reserved demo domains); mirrors src/seed.js.
+  const isDemoAccount = u => !!u.is_demo && /@(demo\.)?fumble\.app$/i.test(String(u.email || ''));
+  async function addDemoProfiles() {
+    if (db.users.some(isDemoAccount)) return false;
+    const pw = await hashPw(D.password);
+    const robin = mkUser(D.viewer, db.nextUser++, D.viewer.email, pw, true);
+    db.users.push(robin);
+    const ids = {};
+    for (const p of D.profiles) { const u = mkUser(p, db.nextUser++, p.key + '@demo.fumble.app', pw, true); db.users.push(u); ids[p.key] = u.id; }
+    for (const p of D.profiles) {
+      if (p.likesViewer) like(ids[p.key], robin.id);
+      if (p.matched) {
+        const m = makeMatch(robin.id, ids[p.key]);
+        for (const [who, body] of p.chat || []) addMsg(m.id, who === 'me' ? robin.id : ids[p.key], body);
+      }
+    }
+    save();
+    return true;
+  }
+  function removeDemoProfiles() {
+    const ids = new Set(db.users.filter(isDemoAccount).map(u => u.id));
+    if (!ids.size) return 0;
+    const matchIds = new Set(db.matches.filter(m => ids.has(m.a) || ids.has(m.b)).map(m => m.id));
+    db.messages = db.messages.filter(m => !matchIds.has(m.match_id));
+    db.matches = db.matches.filter(m => !matchIds.has(m.id));
+    db.swipes = db.swipes.filter(s => !ids.has(s.from) && !ids.has(s.to));
+    db.modMessages = db.modMessages.filter(m => !ids.has(m.user_id));
+    db.invites = db.invites.filter(i => !(ids.has(i.created_by_user_id) && !i.used_at));
+    db.users.forEach(u => { if (ids.has(u.invited_by_user_id)) u.invited_by_user_id = null; });
+    db.users = db.users.filter(u => !ids.has(u.id));
+    if (ids.has(db.session)) db.session = null;
+    save();
+    return ids.size;
+  }
+
   const me = () => { const u = db.session && db.users.find(u => u.id === db.session); if (!u) throw err(401, 'Please log in.'); return u; };
   const userById = id => db.users.find(u => u.id === Number(id));
 
@@ -471,6 +506,21 @@
       db.modMessages.push(m); save();
       return { message: this._modView(m, true) };
     },
+    async adminDebug() {
+      this._admin();
+      const demo = db.users.filter(isDemoAccount);
+      return { apiUrl: null, storage: 'browser-localstorage', storageLabel: 'This browser (localStorage)', requireInvite: false, siteGate: false,
+        users: { total: db.users.length, real: db.users.length - demo.length, demo: demo.length },
+        demo: { present: demo.length > 0, count: demo.length, login: demo.some(u => u.email === D.viewer.email) ? { email: D.viewer.email, password: D.password } : null },
+        version: 'preview', commit: null };
+    },
+    async adminDemoSeed() { const a = this._admin(); const seeded = await addDemoProfiles();
+      if (!db.users.some(u => u.id === a.id)) db.session = null;
+      return Object.assign({ ok: true, seeded }, await (db.session ? this.adminDebug() : Promise.resolve({}))); },
+    async adminDemoClear() { const a = this._admin(); const removed = removeDemoProfiles();
+      const out = { ok: true, removed };
+      if (db.users.some(u => u.id === a.id)) Object.assign(out, await this.adminDebug());
+      return out; },
     deliverPending() {
       if (!db.pending || !db.pending.length) return;
       const due = db.pending.filter(p => p.due <= Date.now());

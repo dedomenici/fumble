@@ -10,7 +10,7 @@
   let deck = [];
   let pollTimer = null;
   const state = { authTab: 'signup', inviteCode: '', requireInvite: false, modThread: null };
-  try { const q = new URLSearchParams(location.search).get('invite'); if (q) { state.inviteCode = q.trim().slice(0, 64); state.authTab = 'signup'; } } catch {}
+  try { const q = new URLSearchParams(location.search).get('invite'); if (q && q.trim()) { state.inviteCode = q.trim().slice(0, 64); state.inviteFromLink = true; state.authTab = 'signup'; } } catch {}
 
   // ---------- helpers ----------
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -24,7 +24,10 @@
   function timeLabel(iso) { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
   function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
 
+  // Debug status is admin-only now: it lives in the Mod tab (Debug & Demo Mode). Only the static
+  // local preview keeps its banner, so people know their data stays in this browser.
   function modeBar() {
+    if (api.mode !== 'local') return '';
     return api.mode === 'local'
       ? '<div class="modebar local" data-mode="local"><b>Local preview</b> · saved only in this browser. Connect a live server for real multi-user dating.</div>'
       : '<div class="modebar live" data-mode="live"><b>Live server</b> · connected to ' + esc(api.base || location.host) + '</div>';
@@ -85,32 +88,33 @@
   function renderWelcome(msg) {
     stopPolling();
     const signup = state.authTab === 'signup';
+    // Invite code box: only when invites are required, or when arriving via an invite link (?invite=CODE).
+    const showInvite = signup && (state.requireInvite || !!state.inviteFromLink);
     shell('<section class="welcome">' +
       '<h1>' + esc(B.name) + '</h1>' +
       '<p class="hero">' + esc(B.hero || '') + '</p>' +
       '<p class="tag">' + esc(B.tagline || '') + '</p>' +
-      '<ul class="promises"><li>🌱 No boosts, no paywalls, no "who liked you" upsells.</li><li>📝 Profiles written by humans, prompts that mean something.</li><li>💬 Chat only when you both say yes.</li></ul>' +
+      '<ul class="promises"><li>🌱 No boosts, no paywalls, no "who liked you" upsells.</li><li>No paywalling most compatible users, no dynamic like limits, no algorithmic obfuscation.</li><li>💬 Chat only when you both say yes.</li></ul>' +
       '<div class="tabs" role="tablist"><button role="tab" data-tab="signup" aria-selected="' + signup + '">Create account</button><button role="tab" data-tab="login" aria-selected="' + !signup + '">Log in</button></div>' +
       '<form id="authform" novalidate>' +
       (signup ? '<label for="aname">Your name</label><input id="aname" name="displayName" type="text" autocomplete="given-name" maxlength="40">' : '') +
       '<label for="aemail">Email</label><input id="aemail" name="email" type="email" autocomplete="email">' +
       '<label for="apw">Password</label><input id="apw" name="password" type="password" autocomplete="' + (signup ? 'new-password' : 'current-password') + '">' +
       (signup ? '<div class="hint">At least 8 characters. Avoid common passwords.</div>' : '') +
-      (signup ? '<label for="ainvite">Invite code' + (state.requireInvite ? '' : ' <span class="hint">(optional)</span>') + '</label>' +
+      (showInvite ? '<label for="ainvite">Invite code' + (state.requireInvite ? '' : ' <span class="hint">(optional)</span>') + '</label>' +
         '<input id="ainvite" name="inviteCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="64" value="' + esc(state.inviteCode) + '" placeholder="e.g. ABCDE-FGHIJ">' +
-        (state.requireInvite ? '<div class="hint">' + esc(B.name) + ' is invite-only. Ask a member for an invite link.</div>' : '') : '') +
+        (state.requireInvite ? '<div class="hint">' + esc(B.name) + ' is invite-only. Ask a member for an invite link.</div>' : '<div class="hint">You were invited. This code links your account to the person who invited you.</div>') : '') +
+      (signup && !showInvite && state.inviteCode ? '<input type="hidden" name="inviteCode" value="' + esc(state.inviteCode) + '">' : '') +
       (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') +
       '<div style="margin-top:18px"><button class="btn primary block" type="submit">' + (signup ? 'Start fumbling' : 'Log in') + '</button></div>' +
       '</form>' +
-      '<div class="demo-note">Just looking? <button class="linkbtn" id="demologin" type="button">Log in as the demo user</button><br>Demo login: <code>demo@fumble.app</code> / <code>fumble123</code>. Maya and Jonah have already liked the demo user, and Priya and Sam are already matches with chats.</div>' +
       '</section>');
     $$('.tabs button').forEach(b => b.onclick = () => { state.authTab = b.dataset.tab; renderWelcome(); });
-    $('#demologin').onclick = () => doAuth('login', { email: 'demo@fumble.app', password: 'fumble123' });
     $('#authform').onsubmit = e => {
       e.preventDefault();
       const f = e.target;
       const body = { email: f.email.value, password: f.password.value, displayName: signup ? f.displayName.value : undefined };
-      if (signup) { body.inviteCode = f.inviteCode.value; state.inviteCode = f.inviteCode.value; }
+      if (signup) { body.inviteCode = f.inviteCode ? f.inviteCode.value : (state.inviteCode || ''); state.inviteCode = body.inviteCode; }
       doAuth(signup ? 'signup' : 'login', body);
     };
   }
@@ -538,9 +542,55 @@
   }
 
   // ---------- admin / mod ----------
+  // ---------- admin: debug & demo mode ----------
+  function debugPanelHtml(d) {
+    const yn = v => v ? 'Yes' : 'No';
+    const row = (k, v) => '<dt>' + esc(k) + '</dt><dd>' + v + '</dd>';
+    const demo = d.demo || {};
+    return '<dl class="kv debugkv">' +
+      row('Backend', '<code>' + esc(d.apiUrl || (api.mode === 'local' ? 'This browser (local preview)' : location.origin)) + '</code>') +
+      row('Mode', esc(api.mode === 'local' ? 'Local preview (saved in this browser)' : 'Live server')) +
+      row('Storage', esc(d.storageLabel || d.storage || '—')) +
+      row('Invite-only sign-up', yn(d.requireInvite)) +
+      row('Site password gate', yn(d.siteGate)) +
+      row('Users', esc(d.users ? d.users.real : '—') + ' real · ' + esc(d.users ? d.users.demo : '—') + ' demo') +
+      row('Version', esc(d.version || '—') + (d.commit ? ' · <code>' + esc(d.commit) + '</code>' : '')) +
+      '</dl>' +
+      '<p class="hint" style="margin-top:10px">Demo profiles: ' + (demo.present ? esc(demo.count) + ' seeded demo accounts are in the database.' : 'none right now.') + '</p>' +
+      (demo.login ? '<div class="demo-note">Demo login: <code>' + esc(demo.login.email) + '</code> / <code>' + esc(demo.login.password) + '</code>. Maya and Jonah have already liked the demo user, and Priya and Sam are already matches with chats. <button class="linkbtn" id="demologin" type="button">Log in as the demo user</button></div>' : '') +
+      '<div class="debugbtns">' +
+      (demo.present ? '' : '<button class="btn small" id="demoseed" type="button">Add demo profiles</button>') +
+      (demo.present ? '<button class="btn small danger" id="democlear" type="button">Clear demo profiles</button>' : '') +
+      '<button class="btn small" id="debugrefresh" type="button">Refresh</button></div>';
+  }
+  async function loadDebugPanel() {
+    const box = $('#debugbody'); if (!box) return;
+    let d;
+    try { d = await api.adminDebug(); } catch (e) { box.innerHTML = '<p class="hint">' + esc(e.message) + '</p>'; return; }
+    if (!$('#debugbody')) return;
+    box.innerHTML = debugPanelHtml(d);
+    const refresh = $('#debugrefresh'); if (refresh) refresh.onclick = () => loadDebugPanel();
+    const seedBtn = $('#demoseed');
+    if (seedBtn) seedBtn.onclick = async () => { seedBtn.disabled = true; try { await api.adminDemoSeed(); toast('Demo profiles added.'); } catch (e) { toast(e.message); } renderMod(); };
+    const clearBtn = $('#democlear');
+    if (clearBtn) clearBtn.onclick = async () => {
+      if (!confirm('Remove all seeded demo profiles (@fumble.app)? Real accounts are not affected.')) return;
+      clearBtn.disabled = true;
+      try { const r = await api.adminDemoClear(); toast('Removed ' + r.removed + ' demo account' + (r.removed === 1 ? '' : 's') + '.'); } catch (e) { toast(e.message); }
+      renderMod();
+    };
+    const dl = $('#demologin');
+    if (dl && d.demo && d.demo.login) dl.onclick = async () => {
+      try { await api.logout(); } catch {}
+      me = null;
+      doAuth('login', { email: d.demo.login.email, password: d.demo.login.password });
+    };
+  }
+
   async function renderMod() {
     state.modUser = null;
     shell(topBar() + '<h2 class="section-title">Moderation</h2>' +
+      '<div class="panel" id="debugpanel"><b>Debug &amp; Demo Mode</b><div id="debugbody"><p class="hint">Loading…</p></div></div>' +
       '<div class="panel"><b>Invite codes</b><p class="hint">Make a fresh invite code to share with someone.</p><button class="btn" id="adminnewinvite">Generate invite code</button><div id="admininvitecode"></div></div>' +
       '<label for="modsearch">Search users</label><input id="modsearch" type="search" placeholder="Name, email or city" value="' + esc(state.modQuery || '') + '">' +
       '<div id="modlist"><p class="hint">Loading…</p></div>', { nav: true });
@@ -561,6 +611,7 @@
         '<div class="t-last">' + esc(u.email) + '</div><div class="t-last hint">Invited by: ' + esc(u.invitedByName || '—') + ' · ' + u.matchCount + ' matches · ' + u.messageCount + ' messages</div></div></button>').join('');
       $$('[data-uid]', list).forEach(b => b.onclick = () => { state.modUser = Number(b.dataset.uid); renderModUser(state.modUser); });
     };
+    await loadDebugPanel();
     let t;
     $('#modsearch').oninput = e => { state.modQuery = e.target.value; clearTimeout(t); t = setTimeout(drawList, 200); };
     await drawList();

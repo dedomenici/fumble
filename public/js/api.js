@@ -92,6 +92,9 @@
       adminDeleteUser: id => req('DELETE', '/api/admin/users/' + encodeURIComponent(id)),
       adminMessages: id => req('GET', '/api/admin/messages/' + encodeURIComponent(id)),
       adminSendMessage: (id, body) => req('POST', '/api/admin/messages/' + encodeURIComponent(id), { body }),
+      adminDebug: () => req('GET', '/api/admin/debug'),
+      adminDemoSeed: () => req('POST', '/api/admin/demo/seed', {}),
+      adminDemoClear: () => req('POST', '/api/admin/demo/clear', {}),
     };
   }
 

@@ -30,14 +30,16 @@ module.exports = {
   tursoToken: process.env.TURSO_AUTH_TOKEN || '',
   // Comma-separated origins allowed to call the API from another site (the GitHub Pages preview).
   corsOrigins: (process.env.CORS_ORIGINS || 'https://dedomenici.github.io').split(',').map(s => s.trim()).filter(Boolean),
-  autoSeed: process.env.AUTO_SEED !== 'false',
+  // Demo profiles: seeded on first start in dev/tests, but NOT on production startup unless AUTO_SEED=true.
+  // In production an admin can seed or clear them from the Mod tab (Debug & Demo Mode).
+  autoSeed: process.env.AUTO_SEED === 'true' ? true : process.env.AUTO_SEED === 'false' ? false : process.env.NODE_ENV !== 'production',
   sitePassword,
   // Signs the gate cookie; changing the password invalidates existing gate cookies.
   gateSecret: process.env.GATE_SECRET || '',
   gateToken: crypto.createHmac('sha256', process.env.GATE_SECRET || 'fumble-gate').update('gate:' + sitePassword).digest('hex'),
   siteGateEnabled: !!sitePassword,
-  // Invite-only sign-up. Default on in production; REQUIRE_INVITE=true/false overrides.
-  requireInvite: process.env.REQUIRE_INVITE === 'true' ? true : process.env.REQUIRE_INVITE === 'false' ? false : process.env.NODE_ENV === 'production',
+  // Invite-only sign-up. Off by default (open sign-up); set REQUIRE_INVITE=true to require an invite code.
+  requireInvite: process.env.REQUIRE_INVITE === 'true',
   defaultInviteQuota: Number.isFinite(Number(process.env.DEFAULT_INVITE_QUOTA)) && process.env.DEFAULT_INVITE_QUOTA !== undefined && process.env.DEFAULT_INVITE_QUOTA !== '' ? Math.max(0, Math.floor(Number(process.env.DEFAULT_INVITE_QUOTA))) : 5,
   // Comma-separated emails that become admins on sign-up / login (case-insensitive) and may sign up without an invite.
   adminEmails: String(process.env.ADMIN_EMAIL || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),

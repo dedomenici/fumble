@@ -27,8 +27,18 @@ async function flow(browser, url, label, shots) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await unlock(page, url);
-  const mode = await page.$eval('.modebar', el => el.dataset.mode);
-  check('mode banner shows ' + (label.startsWith('Static') ? 'local' : 'live') + ' (got ' + mode + ')', mode === (label.startsWith('Static') ? 'local' : 'live'));
+  const isStatic = label.startsWith('Static');
+  if (isStatic) {
+    const mode = await page.$eval('.modebar', el => el.dataset.mode).catch(() => null);
+    check('mode banner shows local (got ' + mode + ')', mode === 'local');
+  } else {
+    const landing = await page.$eval('body', el => el.textContent);
+    check('live landing has no "Live server" debug banner', !(await page.$('.modebar')) && !/Live server/.test(landing));
+    check('live landing has no demo login / demo credentials', !(await page.$('#demologin')) && !/Just looking|demo@fumble\.app|fumble123/.test(landing));
+    check('live landing shows the new promise copy', landing.includes('No paywalling most compatible users, no dynamic like limits, no algorithmic obfuscation.') && !/Profiles written by humans/.test(landing));
+    const cfg = await (await fetch(url.replace(/\/$/, '') + '/api/config')).json();
+    if (!cfg.requireInvite) check('invite code field hidden when sign-up is open', !(await page.$('#ainvite')));
+  }
 
   // Sign up
   const email = 'smoke' + Date.now() + '@example.com';
@@ -124,8 +134,10 @@ async function flow(browser, url, label, shots) {
       await page.click('#logout');
       await page.waitForSelector('#authform');
       await page.click('[data-tab=login]');
-      await page.waitForSelector('#demologin');
-      await page.click('#demologin');
+      await page.waitForSelector('#aemail');
+      await page.type('#aemail', 'demo@fumble.app');
+      await page.type('#apw', 'fumble123');
+      await page.click('#authform button[type=submit]');
       await page.waitForSelector('.nav');
       isAdminNow = !!(await page.$('.nav button[data-view=mod]'));
       check('mod tab appears for the admin (demo) account', isAdminNow);
@@ -133,6 +145,10 @@ async function flow(browser, url, label, shots) {
   } else check('mod tab appears for the admin account', true);
   if (isAdminNow) {
     await page.click('.nav button[data-view=mod]');
+    await page.waitForSelector('#debugbody dl');
+    const dbg = await page.$eval('#debugpanel', el => el.textContent);
+    check('mod: Debug & Demo Mode panel shows server info', /Debug & Demo Mode/.test(dbg) && /Storage/.test(dbg) && /Users/.test(dbg));
+    if (shots) await page.screenshot({ path: path.join(OUT, shots + '-mod-debug.png'), fullPage: true });
     await page.waitForSelector('.moduser');
     const count = (await page.$$('.moduser')).length;
     check('mod: user directory lists users (' + count + ')', count >= 5);

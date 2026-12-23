@@ -7,7 +7,10 @@ const multer = require('multer');
 const config = require('./config');
 const { hashPassword, verifyPassword, newToken, hashToken } = require('./auth');
 const { cleanImage } = require('./images');
-const { welcomeNewUser } = require('./seed');
+const seedLib = require('./seed');
+const { welcomeNewUser } = seedLib;
+const seedData = require('./seed-data');
+const pkg = require('../package.json');
 const { createLimiter, limitBy } = require('./ratelimit');
 const { securityHeaders, csrfGuard } = require('./security');
 const S = require('../public/shared.js');
@@ -642,6 +645,40 @@ function createApp(db, opts = {}) {
     if (!body) return res.status(400).json({ error: 'Write a message first.' });
     const r = await db.run("INSERT INTO mod_messages (user_id,sender_id,sender_role,body,created_at) VALUES (?,?,'admin',?,?)", [u.id, req.user.id, body, now()]);
     res.status(201).json({ message: modView(await db.get('SELECT * FROM mod_messages WHERE id = ?', [r.id]), true) });
+  }));
+
+  // ---------- Admin: debug info + demo mode (Mod tab -> Debug & Demo Mode) ----------
+  async function debugInfo(req) {
+    const total = (await db.get('SELECT COUNT(*) AS n FROM users')).n;
+    const ds = await seedLib.demoStatus(db);
+    const commit = String(process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT || '').slice(0, 12) || null;
+    return {
+      apiUrl: req.protocol + '://' + req.get('host'),
+      storage: db.kind,
+      storageLabel: db.kind === 'libsql-remote' ? 'Turso (libSQL remote, persistent)' : 'Local SQLite (' + db.kind + ')',
+      requireInvite,
+      siteGate: gateEnabled,
+      nodeEnv: process.env.NODE_ENV || 'development',
+      autoSeed: config.autoSeed,
+      users: { total, real: total - ds.demoUsers, demo: ds.demoUsers },
+      demo: {
+        present: ds.demoUsers > 0,
+        count: ds.demoUsers,
+        // Demo credentials are only ever returned here, to admins.
+        login: ds.demoLoginAvailable ? { email: seedData.DEMO_EMAIL, password: seedData.DEMO_PASSWORD } : null,
+      },
+      version: pkg.version,
+      commit,
+    };
+  }
+  app.get('/api/admin/debug', adminOnly(async (req, res) => res.json(await debugInfo(req))));
+  app.post('/api/admin/demo/seed', limitBy(lim.admin, userOrIp), adminOnly(async (req, res) => {
+    const r = await seedLib.seed(db);
+    res.json(Object.assign({ ok: true, seeded: !!r.seeded }, await debugInfo(req)));
+  }));
+  app.post('/api/admin/demo/clear', limitBy(lim.admin, userOrIp), adminOnly(async (req, res) => {
+    const r = await seedLib.clearDemo(db);
+    res.json(Object.assign({ ok: true, removed: r.removed }, await debugInfo(req)));
   }));
 
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));

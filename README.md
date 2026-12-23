@@ -3,19 +3,19 @@
 Dating for people who are done with the big apps. A warm, human dating app: real accounts, photos, profiles, preferences, swiping, matches and chat.
 
 **Preview (GitHub Pages):** https://dedomenici.github.io/fumble/ runs in *local preview mode*: everything works inside your browser, saved only on your device.
-**Live server:** run it yourself with \`npm start\`, or deploy to Render (below) for real multi-user dating. A banner at the top always says which mode you're in.
+**Live server:** run it yourself with \`npm start\`, or deploy to Render (below) for real multi-user dating. The static preview shows a banner saying it is local; the live server shows no debug banner (admins see server info in the Mod tab).
 
-Sign-up is invite-only on the live server (production). There is no site-wide password unless `SITE_PASSWORD` is set.
+Sign-up is open by default; set `REQUIRE_INVITE=true` to make it invite-only. There is no site-wide password unless `SITE_PASSWORD` is set.
 
 ## Try it
 
-1. **Log in as the demo user** (or use \`demo@fumble.app\` / \`fumble123\`). Maya and Jonah have already liked the demo user, so liking them back is an instant match. Priya and Sam are already matches with chats.
-2. Or **create an account** (on the live server you need an invite code, or open an invite link like `/?invite=CODE`): Maya and Jonah will already like you, and Priya is a match who says hello, so matching and chat can be tried straight away.
+1. **Demo mode (admins only):** the demo login is no longer shown on the public landing page. Admins find it in the **Mod** tab under **Debug & Demo Mode** (or use \`demo@fumble.app\` / \`fumble123\` while demo profiles exist). Maya and Jonah have already liked the demo user, so liking them back is an instant match. Priya and Sam are already matches with chats.
+2. Or **create an account** (no invite code needed unless `REQUIRE_INVITE=true`; invite links like `/?invite=CODE` still credit the person who invited you): Maya and Jonah will already like you, and Priya is a match who says hello, so matching and chat can be tried straight away.
 
 ## Features
 
-- **Invites:** invite-only sign-up in production. Each member gets a quota of invites (default 5, `DEFAULT_INVITE_QUOTA`), creates shareable links (`/?invite=CODE`) in the **Invites** tab, can revoke unused ones, and sees who joined. Admins have unlimited invites.
-- **Moderation:** accounts listed in `ADMIN_EMAIL` (or signed up with the one-time founder code) get a **Mod** tab: searchable directory of all users with full profile, photos, email, inviter and stats; direct moderator messages to any user (shown to them in Matches as "Moderator / Fumble Team", and they can reply); invite quota controls and invite code generator; delete user.
+- **Invites:** sign-up is open by default (set `REQUIRE_INVITE=true` for invite-only). Each member gets a quota of invites (default 5, `DEFAULT_INVITE_QUOTA`), creates shareable links (`/?invite=CODE`) in the **Invites** tab, can revoke unused ones, and sees who joined. Admins have unlimited invites.
+- **Moderation:** accounts listed in `ADMIN_EMAIL` (or signed up with the one-time founder code) get a **Mod** tab: searchable directory of all users with full profile, photos, email, inviter and stats; direct moderator messages to any user (shown to them in Matches as "Moderator / Fumble Team", and they can reply); invite quota controls and invite code generator; delete user; a **Debug & Demo Mode** panel (backend URL, storage mode, invite-only status, real vs demo user counts, version/commit, demo login details, and buttons to add or clear the seeded demo profiles; clearing only removes seeded `@fumble.app` demo accounts).
 - **Optional site password gate:** off by default. Set `SITE_PASSWORD` to turn it on (server-checked cookie).
 - **Accounts:** sign up, log in, log out. Passwords hashed with \`crypto.scrypt\`; sessions in an httpOnly cookie (or a bearer token for cross-site use).
 - **Photos:** upload up to 5 profile photos (multipart on the server, stored in the database with EXIF/GPS metadata stripped), with preview, delete and reorder. Photos are compressed in the browser before upload to low-res JPEG (max ~800 px, ~80–120 KB or less) to keep storage and bandwidth tiny.
@@ -32,7 +32,7 @@ npm install
 npm start          # http://localhost:3000
 \`\`\`
 
-Demo profiles are seeded automatically on first start. \`npm run seed -- --force\` recreates them.
+Demo profiles are seeded automatically on first start in development (not on production startup unless `AUTO_SEED=true`; in production use the Mod tab). \`npm run seed -- --force\` recreates them.
 
 ## Deploy the real multi-user backend
 
@@ -59,7 +59,7 @@ Demo profiles are seeded automatically on first start. \`npm run seed -- --force
 
 - `ADMIN_EMAIL`: one email or a comma-separated list. Anyone signing up or logging in with one of these emails becomes an admin, and can sign up without an invite.
 - `FOUNDER_INVITE_CODE`: optional one-time code that creates an admin account. If it is not set and there is no admin yet, the server generates a founder code and prints it in its logs (on Render: the service Logs tab).
-- `REQUIRE_INVITE`: `true`/`false`. Defaults to `true` when `NODE_ENV=production`, otherwise `false`.
+- `REQUIRE_INVITE`: set `true` to require an invite code at sign-up. Off by default.
 - `DEFAULT_INVITE_QUOTA`: invites each new regular user gets (default 5).
 
 ## Rebranding
