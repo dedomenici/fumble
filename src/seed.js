@@ -1,4 +1,4 @@
-// Seeds demo profiles (illustrated placeholders) so the app can be tried straight away.
+// Seeds demo profiles (realistic-looking generated portraits of fictional people) so the app can be tried straight away.
 //  - Robin is the demo login (demo@fumble.app / fumble123).
 //  - Maya and Jonah have already liked Robin, so liking them back is an instant match.
 //  - Priya and Sam are already matched with Robin and have chat messages.
@@ -137,4 +137,57 @@ async function welcomeNewUser(db, userId) {
   }
 }
 
-module.exports = { seed, seedIfEmpty, refreshDemoTraits, welcomeNewUser, demoStatus, clearDemo };
+// Brings an existing demo roster up to date WITHOUT touching real accounts:
+//  - adds any demo profiles from the seed data that are missing (e.g. the expanded roster),
+//  - replaces the photos of every seeded demo profile with the current files in public/demo/,
+//  - gives newly added profiles the same likes / pre-match treatment for the demo login.
+// If there are no demo profiles at all (admin cleared them), nothing is added.
+async function syncDemoRoster(db) {
+  const demos = await db.all('SELECT id, demo_key, email FROM users WHERE ' + DEMO_WHERE);
+  if (!demos.length) return { present: false, added: 0, refreshed: 0 };
+  const byKey = Object.fromEntries(demos.filter(d => d.demo_key).map(d => [d.demo_key, Number(d.id)]));
+  const hash = await hashPassword(DEMO_PASSWORD);
+  let added = 0, refreshed = 0;
+  const all = [VIEWER, ...PROFILES];
+  for (const p of all) {
+    let id = byKey[p.key];
+    if (!id) {
+      id = await insertProfile(db, p, p === VIEWER ? VIEWER.email : p.key + '@demo.fumble.app', hash);
+      byKey[p.key] = id;
+      added++;
+    } else {
+      await db.run('DELETE FROM photos WHERE user_id = ?', [id]);
+      await addPhoto(db, id, p.key + '.jpg', 0);
+      if (fs.existsSync(path.join(DEMO_DIR, p.key + '-2.jpg'))) await addPhoto(db, id, p.key + '-2.jpg', 1);
+      refreshed++;
+    }
+  }
+  const viewerId = byKey[VIEWER.key];
+  if (viewerId) {
+    for (const p of PROFILES) {
+      const id = byKey[p.key];
+      if (p.likesViewer) await db.run("INSERT OR IGNORE INTO swipes (from_id,to_id,direction,created_at) VALUES (?,?,?,?)", [id, viewerId, 'like', now()]);
+    }
+  }
+  await refreshDemoTraits(db);
+  return { present: true, added, refreshed };
+}
+
+function demoRosterVersion() {
+  const h = crypto.createHash('sha256');
+  for (const f of fs.readdirSync(DEMO_DIR).filter(f => f.endsWith('.jpg')).sort()) { h.update(f); h.update(fs.readFileSync(path.join(DEMO_DIR, f))); }
+  h.update(JSON.stringify([VIEWER, ...PROFILES].map(p => p.key)));
+  return h.digest('hex').slice(0, 16);
+}
+
+// On startup: refresh demo photos / add missing demo profiles once per change of the demo files or roster.
+async function syncDemoRosterIfStale(db) {
+  const v = demoRosterVersion();
+  const row = await db.get("SELECT value FROM app_meta WHERE key = 'demo_roster_version'");
+  if (row && row.value === v) return { skipped: true };
+  const r = await syncDemoRoster(db);
+  await db.run("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('demo_roster_version', ?)", [v]);
+  return r;
+}
+
+module.exports = { seed, seedIfEmpty, refreshDemoTraits, welcomeNewUser, demoStatus, clearDemo, syncDemoRoster, syncDemoRosterIfStale };

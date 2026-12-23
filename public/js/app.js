@@ -399,9 +399,10 @@
 
   // ---------- chat ----------
   async function renderChat(id) {
-    shell(topBar() + '<div class="chat-head"><button class="iconbtn" id="backmatches" aria-label="Back to matches">‹</button><img id="chatavatar" src="icons/icon.svg" alt=""><div class="nm" id="chatname"></div>' +
+    shell(topBar() + '<div class="chat-head"><button class="iconbtn" id="backmatches" aria-label="Back to matches">‹</button><img id="chatavatar" src="icons/icon.svg" alt=""><div class="nm" id="chatname"></div><span class="pill demopill" id="demochatpill" title="This is a demo profile that replies automatically" hidden>Demo chat</span>' +
       '<div class="chatmenu-wrap"><button class="iconbtn menubtn" id="chatmenu" type="button" aria-label="Chat options" aria-haspopup="menu" aria-expanded="false">⋮</button>' +
       '<div class="chatmenu" id="chatmenuopts" role="menu" hidden><button type="button" role="menuitem" id="chatreport">⚑ Report</button><button type="button" role="menuitem" class="danger" id="chatblock">⊘ Block</button></div></div></div><div class="msgs" id="msgs"></div>' +
+      '<div class="typing" id="typing" hidden aria-live="polite"><span></span><span></span><span></span><em id="typingname">typing…</em></div>' +
       '<div class="chatphoto-preview" id="chatphotopreview" hidden><img id="chatphotothumb" alt="Photo to send"><span class="cpp-text">Photo ready<small>Disappears after 24 hours to save space</small></span><button type="button" class="iconbtn" id="chatphotoclear" aria-label="Remove photo">✕</button></div>' +
       '<form class="composer" id="composer"><button type="button" class="iconbtn photobtn" id="chatphoto" aria-label="Send a photo" title="Send a photo">📷</button><input type="file" id="chatphotofile" accept="image/*" hidden>' +
       '<label class="sr-only" for="msginput">Message</label><input id="msginput" type="text" maxlength="2000" placeholder="Write something human…" autocomplete="off"><button class="btn primary" type="submit">Send</button></form>');
@@ -495,11 +496,23 @@
       }
     }
     $('#msgs').addEventListener('click', e => { const btn = e.target.closest('[data-copyphoto]'); if (btn) copyChatPhoto(btn); });
+    let typingUntil = 0, demoChat = false;
+    const setTyping = () => {
+      const t = $('#typing'); if (!t) return;
+      const show = Date.now() < typingUntil;
+      if (t.hidden === !show) return;
+      t.hidden = !show;
+      if (show) { $('#typingname').textContent = (chatUser ? chatUser.displayName : 'They') + ' is typing…'; window.scrollTo(0, document.body.scrollHeight); }
+    };
     const load = async first => {
       try {
         const r = await api.messages(id, first ? 0 : lastId);
         if (first) { chatUser = r.match.user; $('#chatname').textContent = r.match.user.displayName; $('#chatavatar').src = photo(r.match.user); }
+        demoChat = !!r.match.demoChat;
+        const pill = $('#demochatpill'); if (pill) pill.hidden = !demoChat;
+        if ((r.messages || []).some(m => !m.mine)) typingUntil = 0;
         append(r.messages);
+        setTyping();
         applyPhotoStates(r.photoStates);
         if (!$('#msgs').children.length && first) $('#msgs').innerHTML = '<p class="hint" style="text-align:center">You’re matched! Someone has to go first…</p>';
       } catch (e) { if (e.status === 404) { toast('Match not found.'); go('matches'); } }
@@ -544,6 +557,7 @@
         const r = await api.sendMessage(id, body, image || undefined);
         const hint = $('#msgs .hint'); if (hint) hint.remove();
         append([r.message]);
+        if (r.demoTyping) { typingUntil = Date.now() + 9000; setTyping(); }
         if (image && pendingPhoto === image) { pendingPhoto = null; showPreview(); }
       } catch (err) { toast(err.message); input.value = body; }
       finally { sending = false; }
@@ -975,10 +989,21 @@
       '</dl>' +
       '<p class="hint" style="margin-top:10px">Demo profiles: ' + (demo.present ? esc(demo.count) + ' seeded demo accounts are in the database.' : 'none right now.') + '</p>' +
       (demo.login ? '<div class="demo-note">Demo login: <code>' + esc(demo.login.email) + '</code> / <code>' + esc(demo.login.password) + '</code>. Maya and Jonah have already liked the demo user, and Priya and Sam are already matches with chats. <button class="linkbtn" id="demologin" type="button">Log in as the demo user</button></div>' : '') +
+      chatBotHtml(d.demoChatbot) +
       '<div class="debugbtns">' +
       (demo.present ? '' : '<button class="btn small" id="demoseed" type="button">Add demo profiles</button>') +
+      (demo.present ? '<button class="btn small" id="demorefresh" type="button">Refresh demo profiles &amp; photos</button>' : '') +
       (demo.present ? '<button class="btn small danger" id="democlear" type="button">Clear demo profiles</button>' : '') +
       '<button class="btn small" id="debugrefresh" type="button">Refresh</button></div>';
+  }
+  function chatBotHtml(cb) {
+    if (!cb) return '';
+    const engine = cb.engine === 'external'
+      ? 'Using an external AI model' + (cb.model ? ' (<code>' + esc(cb.model) + '</code>' + (cb.host ? ' via ' + esc(cb.host) : '') + ')' : '') + ', falling back to the built-in persona engine if it fails.'
+      : 'Using the built-in persona engine (no API key set).';
+    return '<div class="chatbotrow"><div><b>Demo-match chatbot mode</b> <span class="pill' + (cb.enabled ? ' used' : ' revoked') + '">' + (cb.enabled ? 'On' : 'Off') + '</span>' +
+      '<p class="hint">Demo profiles (@fumble.app) reply in character to messages and photos in their chats. Chats between real people are never auto-replied. ' + engine + '</p></div>' +
+      '<button class="btn small' + (cb.enabled ? '' : ' primary') + '" id="chatbottoggle" type="button" data-on="' + (cb.enabled ? '1' : '0') + '">Turn ' + (cb.enabled ? 'off' : 'on') + '</button></div>';
   }
   async function loadDebugPanel() {
     const box = $('#debugbody'); if (!box) return;
@@ -994,6 +1019,19 @@
       if (!confirm('Remove all seeded demo profiles (@fumble.app)? Real accounts are not affected.')) return;
       clearBtn.disabled = true;
       try { const r = await api.adminDemoClear(); toast('Removed ' + r.removed + ' demo account' + (r.removed === 1 ? '' : 's') + '.'); } catch (e) { toast(e.message); }
+      renderMod();
+    };
+    const cbBtn = $('#chatbottoggle');
+    if (cbBtn) cbBtn.onclick = async () => {
+      cbBtn.disabled = true;
+      const on = cbBtn.dataset.on !== '1';
+      try { await api.adminSettings({ demoChatbot: on }); toast('Demo-match chatbot mode ' + (on ? 'on' : 'off') + '.'); } catch (e) { toast(e.message); }
+      loadDebugPanel();
+    };
+    const refBtn = $('#demorefresh');
+    if (refBtn) refBtn.onclick = async () => {
+      refBtn.disabled = true;
+      try { const r = await api.adminDemoRefresh(); toast('Demo profiles refreshed: ' + (r.added || 0) + ' added, ' + (r.refreshed || 0) + ' photo sets updated.'); } catch (e) { toast(e.message); }
       renderMod();
     };
     const dl = $('#demologin');

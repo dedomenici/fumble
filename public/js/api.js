@@ -101,6 +101,8 @@
       adminDebug: () => req('GET', '/api/admin/debug'),
       adminDemoSeed: () => req('POST', '/api/admin/demo/seed', {}),
       adminDemoClear: () => req('POST', '/api/admin/demo/clear', {}),
+      adminDemoRefresh: () => req('POST', '/api/admin/demo/refresh', {}),
+      adminSettings: b => req('PUT', '/api/admin/settings', b),
     };
   }
 

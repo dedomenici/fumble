@@ -54,6 +54,8 @@
     db.nextInvite = db.nextInvite || 1; db.nextMod = db.nextMod || 1;
     db.reports = db.reports || []; db.blocks = db.blocks || [];
     db.nextReport = db.nextReport || 1; db.nextBlock = db.nextBlock || 1;
+    // Preview data saved before the roster grew: add the new demo profiles (photos are static files, so always current).
+    if (db.users.some(isDemoAccount) && [D.viewer, ...D.profiles].some(pr => !db.users.some(u => isDemoAccount(u) && u.demo_key === pr.key))) syncDemoRoster();
     // Demo profiles saved before children / relationship types existed get their seed details (only while unset).
     const demoTraits = Object.fromEntries([D.viewer, ...D.profiles].map(p => [p.key, p]));
     for (const u of db.users) {
@@ -65,6 +67,29 @@
       if (t && u.has_children === '' && !(u.relationship_types || []).length) { u.has_children = t.hasChildren || ''; u.relationship_types = (t.relationshipTypes || []).slice(); }
     }
     for (const u of db.users) { if (u.invite_quota == null) u.invite_quota = 5; if (u.is_admin == null) u.is_admin = 0; if (u.invited_by_user_id == null) u.invited_by_user_id = null; }
+  }
+
+  // Preview copies of the demo roster tools (server: src/seed.js syncDemoRoster).
+  const chatbotOn = () => db.demoChatbot !== false;
+  function syncDemoRoster() {
+    const demos = db.users.filter(isDemoAccount);
+    if (!demos.length) return { added: 0, refreshed: 0 };
+    const byKey = Object.fromEntries(demos.filter(d => d.demo_key).map(d => [d.demo_key, d]));
+    let added = 0, refreshed = 0;
+    const pw = demos[0].password_hash;
+    for (const pr of [D.viewer, ...D.profiles]) {
+      const u = byKey[pr.key];
+      if (!u) {
+        const nu = mkUser(pr, db.nextUser++, pr === D.viewer ? D.viewer.email : pr.key + '@demo.fumble.app', pw, true);
+        db.users.push(nu); byKey[pr.key] = nu; added++;
+      } else {
+        u.photos = demoPhotos(pr.key, pr.photos || 1); refreshed++;
+      }
+    }
+    const robin = byKey[D.viewer.key];
+    if (robin) for (const pr of D.profiles) if (pr.likesViewer && byKey[pr.key] && !db.swipes.some(x => x.from === byKey[pr.key].id && x.to === robin.id)) like(byKey[pr.key].id, robin.id);
+    save();
+    return { added, refreshed };
   }
 
   function demoPhotos(key, n) {
@@ -486,7 +511,7 @@
       this._purgeChatPhotos();
       const other = userById(m.a === u.id ? m.b : m.a);
       const inChat = db.messages.filter(x => x.match_id === m.id);
-      return { match: { id: m.id, user: await publicProfile(other) },
+      return { match: { id: m.id, user: await publicProfile(other), demoChat: isDemoAccount(other) && chatbotOn() },
         messages: inChat.filter(x => x.id > after).map(x => Object.assign({ id: x.id, body: x.body || '', mine: x.sender_id === u.id, createdAt: x.at }, this._photoFields(x))),
         photoStates: inChat.filter(x => x.image_expires_at || x.image_expired).map(x => ({ id: x.id, expired: !!x.image_expired && !x.image_data, expiresAt: x.image_expires_at || null })) };
     },
@@ -501,17 +526,21 @@
       const expiresAt = wantsImage ? new Date(Date.now() + 24 * 60 * 60e3).toISOString() : null;
       const msg = { id: db.nextMsg++, match_id: m.id, sender_id: u.id, body, at: now(), image_data: imageData, image_expires_at: expiresAt, image_expired: 0 };
       db.messages.push(msg);
-      // Demo profiles reply once, a moment later, so chat feels alive in the preview.
+      // Demo-match chatbot: seeded demo profiles reply in character a moment later (toggle in Mod tools).
       const otherId = m.a === u.id ? m.b : m.a;
       const other = userById(otherId);
-      const mineCount = db.messages.filter(x => x.match_id === m.id && x.sender_id === u.id).length;
-      if (other && other.is_demo && mineCount <= 2) {
-        const replies = ['Love that. Tell me more?', 'Ha, yes! When are you free this week?', 'That sounds lovely. Coffee sometime?'];
+      let demoTyping = false;
+      if (other && isDemoAccount(other) && chatbotOn() && window.FumbleDemoChat) {
+        const history = db.messages.filter(x => x.match_id === m.id).map(x => ({ mine: x.sender_id !== otherId, body: x.body || '', hasPhoto: !!x.image_data || !!x.image_expires_at }));
+        const persona = { key: other.demo_key, name: other.display_name, bio: other.bio, prompts: other.prompts, relationshipTypes: other.relationship_types, hasChildren: other.has_children };
+        const reply = window.FumbleDemoChat.builtinReply(persona, history, { theirName: u.display_name });
         db.pending = db.pending || [];
-        db.pending.push({ match_id: m.id, sender_id: otherId, body: replies[(mineCount - 1) % replies.length], due: Date.now() + 2500 });
+        db.pending = db.pending.filter(x => x.match_id !== m.id); // a newer message replaces a reply still being typed
+        db.pending.push({ match_id: m.id, sender_id: otherId, body: reply.text, due: Date.now() + 1800 });
+        demoTyping = true;
       }
       save();
-      return { message: Object.assign({ id: msg.id, body, mine: true, createdAt: msg.at }, this._photoFields(msg)) };
+      return { message: Object.assign({ id: msg.id, body, mine: true, createdAt: msg.at }, this._photoFields(msg)), demoTyping };
     },
 
     // ---- invites (preview) ----
@@ -681,6 +710,7 @@
       return { apiUrl: null, storage: 'browser-localstorage', storageLabel: 'This browser (localStorage)', requireInvite: false, siteGate: false,
         users: { total: db.users.length, real: db.users.length - demo.length, demo: demo.length },
         demo: { present: demo.length > 0, count: demo.length, login: demo.some(u => u.email === D.viewer.email) ? { email: D.viewer.email, password: D.password } : null },
+        demoChatbot: { enabled: chatbotOn(), engine: 'builtin', externalConfigured: false },
         version: 'preview', commit: null };
     },
     async adminDemoSeed() { const a = this._admin(); const seeded = await addDemoProfiles();
@@ -690,6 +720,19 @@
       const out = { ok: true, removed };
       if (db.users.some(u => u.id === a.id)) Object.assign(out, await this.adminDebug());
       return out; },
+    async adminDemoRefresh() {
+      this._admin();
+      let r = syncDemoRoster();
+      if (!db.users.some(isDemoAccount)) { await addDemoProfiles(); r = { added: db.users.filter(isDemoAccount).length, refreshed: 0 }; }
+      return Object.assign({ ok: true, added: r.added, refreshed: r.refreshed }, await this.adminDebug());
+    },
+    async adminSettings(b) {
+      this._admin();
+      const v = b && (b.demoChatbot !== undefined ? b.demoChatbot : b.demoChatbotEnabled);
+      if (typeof v !== 'boolean') throw err(400, 'demoChatbot must be true or false.');
+      db.demoChatbot = v; save();
+      return { ok: true, demoChatbot: { enabled: chatbotOn(), engine: 'builtin', externalConfigured: false } };
+    },
     deliverPending() {
       if (!db.pending || !db.pending.length) return;
       const due = db.pending.filter(p => p.due <= Date.now());

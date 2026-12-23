@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 230" width="320" height="230" role="img" aria-labelledby="t d">
   <title id="t">How Fumble works</title>
-  <desc id="d">Maya's card swipes left (pass), Sam's card swipes right (like), and because you both said yes a cheerful "It's a fumble!" match pops up with confetti. Then it loops.</desc>
+  <desc id="d">Maya's card swipes left (pass), Sam's card swipes right (like), and because you both said yes a cheerful "It's a fumble!" match pops up with confetti and a "Chat now!" button. Then it loops.</desc>
   <style>
     .bg { fill: #e3f4f3; }
     .card { fill: #ffffff; stroke: #d5e6e5; stroke-width: 1.5; }
@@ -13,6 +13,7 @@
     .stamp { font: 800 12px 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; letter-spacing: 1px; }
     .burst-bg { fill: #0b6b6f; }
     .burst-t { font: 800 17px 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #ffffff; }
+    .chatnow-t { font: 800 12.5px 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #0b6b6f; }
     .burst-s { font: 600 9.5px 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #d9f6f2; }
     .eye { fill: #2b211d; }
     .blush { fill: #ff9aa8; opacity: .55; }
@@ -126,9 +127,10 @@
 
   <!-- match burst -->
   <g class="burst" opacity="0">
-    <rect class="burst-bg" x="78" y="70" width="164" height="70" rx="20"/>
-    <text class="burst-t" x="160" y="102" text-anchor="middle">It's a fumble!</text>
-    <text class="burst-s" x="160" y="120" text-anchor="middle">You both said yes.</text>
+    <rect class="burst-bg" x="74" y="58" width="172" height="100" rx="22"/>
+    <text class="burst-t" x="160" y="87" text-anchor="middle">It's a fumble!</text>
+    <text class="burst-s" x="160" y="104" text-anchor="middle">You both said yes.</text>
+    <g class="chatnow"><rect x="116" y="114" width="88" height="28" rx="14" fill="#ffffff"/><text class="chatnow-t" x="160" y="132.5" text-anchor="middle">Chat now!</text></g>
     <path fill="#ffd23f" d="M92 62c-4-2.6-6-4.6-6-6.6a2.9 2.9 0 0 1 6-1 2.9 2.9 0 0 1 6 1c0 2-2 4-6 6.6z"/>
     <path fill="#f97316" d="M230 150c-4-2.6-6-4.6-6-6.6a2.9 2.9 0 0 1 6-1 2.9 2.9 0 0 1 6 1c0 2-2 4-6 6.6z"/>
   </g>
@@ -136,10 +138,10 @@
   <g class="conf" style="--dx:50px;--dy:-46px" opacity="0"><rect x="196" y="76" width="9" height="9" rx="2" fill="#f97316"/></g>
   <g class="conf" style="--dx:-64px;--dy:8px" opacity="0"><circle cx="104" cy="112" r="4" fill="#e0417a"/></g>
   <g class="conf" style="--dx:66px;--dy:12px" opacity="0"><circle cx="216" cy="110" r="4.5" fill="#14b8a6"/></g>
-  <g class="conf" style="--dx:-32px;--dy:54px" opacity="0"><rect x="130" y="140" width="8" height="8" rx="2" fill="#14b8a6"/></g>
-  <g class="conf" style="--dx:36px;--dy:56px" opacity="0"><circle cx="186" cy="142" r="4" fill="#ffd23f"/></g>
+  <g class="conf" style="--dx:-32px;--dy:60px" opacity="0"><rect x="128" y="150" width="8" height="8" rx="2" fill="#14b8a6"/></g>
+  <g class="conf" style="--dx:36px;--dy:62px" opacity="0"><circle cx="190" cy="152" r="4" fill="#ffd23f"/></g>
   <g class="conf" style="--dx:8px;--dy:-64px" opacity="0"><circle cx="160" cy="60" r="3.5" fill="#e0417a"/></g>
   <g class="conf" style="--dx:-70px;--dy:-18px" opacity="0"><rect x="96" y="92" width="7" height="7" rx="2" fill="#0b6b6f" transform="rotate(20 99 95)"/></g>
   <g class="conf" style="--dx:72px;--dy:-20px" opacity="0"><rect x="222" y="90" width="7" height="7" rx="2" fill="#ffd23f" transform="rotate(-15 225 93)"/></g>
-  <g class="conf" style="--dx:-14px;--dy:66px" opacity="0"><circle cx="150" cy="150" r="3.5" fill="#f97316"/></g>
+  <g class="conf" style="--dx:-14px;--dy:70px" opacity="0"><circle cx="150" cy="160" r="3.5" fill="#f97316"/></g>
 </svg>

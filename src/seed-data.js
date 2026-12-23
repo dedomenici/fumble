@@ -1,4 +1,4 @@
-// Demo profiles. Portraits are illustrated placeholders in public/demo/ (no real people).
+// Demo profiles. Portraits are realistic-looking generated photos of fictional people in public/demo/.
 // "likesViewer": these demo profiles have already liked the demo user / any new sign-up,
 // so liking them back makes an instant match. "matched": already a mutual match with a chat.
 const DEMO_PASSWORD = 'fumble123';
@@ -75,6 +75,43 @@ const PROFILES = [
     bio: 'Botanist and part-time beekeeper. Ask me about moss.',
     prompts: { invite: 'a wander round Kew Gardens', real: "I've named every plant on my balcony." },
     prefs: { interestedIn: ['everyone'], ageMin: 24, ageMax: 35, lookingFor: ['friends', 'dates'], maxDistanceKm: 25 } },
+
+  { key: 'omar', name: 'Omar', birthdate: '1991-03-14', gender: 'man', city: 'London', hasChildren: "no", relationshipTypes: ["long_term", "friends_first"],
+    bio: 'Pastry chef on early shifts, so I am in bed by ten and weirdly proud of it. I will feed you things you cannot pronounce.',
+    prompts: { sunday: 'A lie-in I have earned, then the Turkish breakfast place on Green Lanes.', greenflag: 'You finish what is on your plate.' },
+    prefs: { interestedIn: ['everyone'], ageMin: 27, ageMax: 42, lookingFor: ['relationship'], maxDistanceKm: 25 } },
+  { key: 'ellie', name: 'Ellie', birthdate: '1997-07-22', gender: 'woman', city: 'London', hasChildren: "no", relationshipTypes: ["short_term", "figuring_it_out"],
+    bio: 'Cycle courier turned bike mechanic. My legs are strong, my jokes are not, and I know every pothole in Hackney by name.',
+    prompts: { invite: 'a canal ride that ends somewhere with chips', done: 'People who say they are "fluent in sarcasm".' },
+    prefs: { interestedIn: ['everyone'], ageMin: 24, ageMax: 36, lookingFor: ['dates', 'casual'], maxDistanceKm: 25 } },
+  { key: 'kofi', name: 'Kofi', birthdate: '1993-11-02', gender: 'man', city: 'London', hasChildren: "no", relationshipTypes: ["enm", "open"],
+    bio: 'Saxophonist and secondary school music teacher. Honest about wanting more than one kind of connection, and good at talking about it.',
+    prompts: { real: 'I practise scales in the bathroom because the acoustics are great.', greenflag: 'Curiosity without jealousy.' },
+    prefs: { interestedIn: ['everyone'], ageMin: 26, ageMax: 42, lookingFor: [], maxDistanceKm: 25 } },
+  { key: 'mei', name: 'Mei', birthdate: '1998-01-09', gender: 'woman', city: 'London', hasChildren: "no", relationshipTypes: ["friends_first", "long_term"],
+    bio: 'Baker at a little Cantonese bakery in Chinatown. I judge people gently by how they treat the last bun.',
+    prompts: { sunday: 'Dim sum with my aunties, who will absolutely ask about you.', invite: 'a bakery crawl, research purposes only' },
+    prefs: { interestedIn: ['everyone'], ageMin: 24, ageMax: 35, lookingFor: ['friends', 'relationship'], maxDistanceKm: 25 } },
+  { key: 'jules', name: 'Jules', birthdate: '1990-05-17', gender: 'nonbinary', city: 'London', hasChildren: "", relationshipTypes: ["polyamory", "enm"],
+    bio: 'Theatre lighting designer. I spend my nights making other people look good and my weekends recovering from it. Poly, partnered, and clear about both.',
+    prompts: { done: 'Assuming poly means no feelings. It is mostly feelings and shared calendars.', sunday: 'A matinee I did not light, popcorn included.' },
+    prefs: { interestedIn: ['everyone'], ageMin: 27, ageMax: 45, lookingFor: [], maxDistanceKm: 50 } },
+  { key: 'sofia', name: 'Sofia', birthdate: '1987-09-28', gender: 'woman', city: 'London', hasChildren: "yes", relationshipTypes: ["long_term"],
+    bio: 'Mum of one brilliant seven-year-old, NHS physio, and undefeated at Mario Kart (ask my kid, he is still bitter).',
+    prompts: { greenflag: 'You are kind about complicated diaries.', real: 'I own more dinosaur toys than shoes.' },
+    prefs: { interestedIn: ['men', 'nonbinary'], ageMin: 32, ageMax: 48, lookingFor: ['relationship'], maxDistanceKm: 25 } },
+  { key: 'dev', name: 'Dev', birthdate: '1984-12-01', gender: 'man', city: 'London', hasChildren: "yes", relationshipTypes: ["long_term", "friends_first"],
+    bio: 'Dad of two teenagers who think I am embarrassing, which I take as a compliment. Architect, Sunday league goalkeeper, slow walker.',
+    prompts: { sunday: 'A long walk on the Heath and a pub that does a decent roast.', done: 'Pretending to like hiking when I mean a stroll.' },
+    prefs: { interestedIn: ['women'], ageMin: 34, ageMax: 50, lookingFor: ['relationship'], maxDistanceKm: 50 } },
+  { key: 'amara', name: 'Amara', birthdate: '2000-06-11', gender: 'woman', city: 'London', hasChildren: "no", relationshipTypes: ["figuring_it_out", "short_term"],
+    bio: 'Art student and part-time gallery invigilator, so I have spent many hours staring at one painting. Happy to tell you which one.',
+    prompts: { invite: 'a private view with free wine and bad canapés', real: 'I have painted my own bedroom wall three times this year.' },
+    prefs: { interestedIn: ['everyone'], ageMin: 23, ageMax: 33, lookingFor: ['dates', 'unsure'], maxDistanceKm: 25 } },
+  { key: 'luca', name: 'Luca', birthdate: '1995-08-19', gender: 'man', city: 'London', hasChildren: "no", relationshipTypes: ["short_term", "open"],
+    bio: 'Barista, five-a-side captain, and the person who orders for the table and then asks if that was okay. Roma fan, sorry in advance.',
+    prompts: { greenflag: 'You can laugh when your team loses.', sunday: 'Football at eleven, pub after, nap if I am lucky.' },
+    prefs: { interestedIn: ['women', 'nonbinary'], ageMin: 24, ageMax: 38, lookingFor: ['dates', 'casual'], maxDistanceKm: 25 } },
 ];
 
 module.exports = { DEMO_PASSWORD, DEMO_EMAIL, VIEWER, PROFILES };

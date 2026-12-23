@@ -9,6 +9,7 @@ const { hashPassword, verifyPassword, newToken, hashToken } = require('./auth');
 const { cleanImage } = require('./images');
 const { purgeExpiredChatPhotos, CHAT_PHOTO_TTL_MS } = require('./db');
 const seedLib = require('./seed');
+const chatbot = require('./demo-chatbot');
 const { welcomeNewUser } = seedLib;
 const seedData = require('./seed-data');
 const pkg = require('../package.json');
@@ -590,7 +591,7 @@ function createApp(db, opts = {}) {
     // can swap photos that have since disappeared for the "disappeared" placeholder.
     const states = await db.all('SELECT id, image_data IS NOT NULL AS has_data, image_expired, image_expires_at FROM messages WHERE match_id = ? AND (image_expires_at IS NOT NULL OR image_expired = 1)', [m.id]);
     res.json({
-      match: { id: m.id, user: await publicProfile(other) },
+      match: { id: m.id, user: await publicProfile(other), demoChat: chatbot.isDemoAccount(other) && await chatbot.isEnabled(db) },
       messages: rows.map(r => messageView(r, req.user.id)),
       photoStates: states.map(s => ({ id: s.id, expired: !!s.image_expired && !s.has_data, expiresAt: s.image_expires_at || null })),
     });
@@ -619,9 +620,44 @@ function createApp(db, opts = {}) {
       const r = await db.run('INSERT INTO messages (match_id,sender_id,body,created_at,image_data,image_expires_at,image_expired) VALUES (?,?,?,?,?,?,0)',
         [m.id, req.user.id, body, createdAt, imageData, expiresAt]);
       const row = await db.get('SELECT * FROM messages WHERE id = ?', [r.id]);
-      res.status(201).json({ message: Object.assign(messageView(row || { id: r.id, body, sender_id: req.user.id, created_at: createdAt, image_data: imageData, image_expires_at: expiresAt }, req.user.id), { mine: true }) });
+      const demoTyping = await maybeDemoReply(m, req.user, r.id);
+      res.status(201).json({ message: Object.assign(messageView(row || { id: r.id, body, sender_id: req.user.id, created_at: createdAt, image_data: imageData, image_expires_at: expiresAt }, req.user.id), { mine: true }), demoTyping });
     } catch (e) { next(e); }
   });
+
+
+  // ---------- Demo-match chatbot ----------
+  const pendingReplies = new Set();
+  app.locals.pendingDemoReplies = pendingReplies;
+  // Schedules an in-character reply ONLY when the other participant is a seeded demo account and chatbot mode is on.
+  async function maybeDemoReply(m, sender, triggerId) {
+    const otherId = m.user_a === sender.id ? m.user_b : m.user_a;
+    const other = await db.get('SELECT * FROM users WHERE id = ?', [otherId]);
+    if (!chatbot.isDemoAccount(other)) return false;
+    if (!sender || sender.id === other.id) return false;
+    if (!(await chatbot.isEnabled(db))) return false;
+    const run = async () => {
+      try {
+        if (!(await chatbot.isEnabled(db))) return;
+        const still = await db.get('SELECT * FROM matches WHERE id = ?', [m.id]);
+        if (!still || await blockedBetween(m.user_a, m.user_b)) return;
+        // Only reply if nobody (the demo or anyone) has written since the triggering message.
+        const latest = await db.get('SELECT id, sender_id FROM messages WHERE match_id = ? ORDER BY id DESC LIMIT 1', [m.id]);
+        if (!latest || latest.id !== triggerId) return;
+        const rows = await db.all('SELECT sender_id, body, image_data, image_expires_at FROM messages WHERE match_id = ? ORDER BY id DESC LIMIT 12', [m.id]);
+        const history = rows.reverse().map(x => ({ mine: x.sender_id !== other.id, body: x.body || '', hasPhoto: !!x.image_data || !!x.image_expires_at }));
+        const reply = await chatbot.generateReply(chatbot.personaOf(other), history, { otherName: sender.display_name || '' });
+        if (!reply || !reply.text) return;
+        if (!(await chatbot.isEnabled(db))) return;
+        await db.run('INSERT INTO messages (match_id,sender_id,body,created_at,image_expired) VALUES (?,?,?,?,0)', [m.id, other.id, reply.text, now()]);
+      } catch (e) { console.error('demo chatbot reply failed:', e && e.message); }
+    };
+    const delay = chatbot.replyDelayMs();
+    if (delay <= 0) { await run(); return false; }
+    const p = new Promise(resolve => { const t = setTimeout(() => run().finally(resolve), delay); if (t.unref) t.unref(); });
+    pendingReplies.add(p); p.finally(() => pendingReplies.delete(p));
+    return true;
+  }
 
   // ---------- User invites (chain invites) ----------
   const idParam = v => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : null; };
@@ -909,6 +945,7 @@ function createApp(db, opts = {}) {
         // Demo credentials are only ever returned here, to admins.
         login: ds.demoLoginAvailable ? { email: seedData.DEMO_EMAIL, password: seedData.DEMO_PASSWORD } : null,
       },
+      demoChatbot: Object.assign({ enabled: await chatbot.isEnabled(db) }, chatbot.engineInfo()),
       version: pkg.version,
       commit,
     };
@@ -936,6 +973,23 @@ function createApp(db, opts = {}) {
     if (!r) return res.status(404).json({ error: 'Report not found.' });
     if (r.status !== 'resolved') await db.run("UPDATE reports SET status = 'resolved', resolved_at = ?, resolved_by = ? WHERE id = ?", [now(), req.user.id, id]);
     res.json({ ok: true, report: await reportView(await db.get('SELECT * FROM reports WHERE id = ?', [id])) });
+  }));
+
+  // Demo-match chatbot toggle + refresh demo roster/photos (admin only).
+  app.get('/api/admin/settings', adminOnly(async (req, res) => {
+    res.json({ demoChatbot: Object.assign({ enabled: await chatbot.isEnabled(db) }, chatbot.engineInfo()) });
+  }));
+  app.put('/api/admin/settings', limitBy(lim.admin, userOrIp), adminOnly(async (req, res) => {
+    const b = req.body || {};
+    const v = b.demoChatbot !== undefined ? b.demoChatbot : b.demoChatbotEnabled;
+    if (typeof v !== 'boolean') return res.status(400).json({ error: 'demoChatbot must be true or false.' });
+    await chatbot.setEnabled(db, v);
+    res.json({ ok: true, demoChatbot: Object.assign({ enabled: await chatbot.isEnabled(db) }, chatbot.engineInfo()) });
+  }));
+  app.post('/api/admin/demo/refresh', limitBy(lim.admin, userOrIp), adminOnly(async (req, res) => {
+    let r = await seedLib.syncDemoRoster(db);
+    if (!r.present) { await seedLib.seed(db); r = { present: true, added: (await seedLib.demoStatus(db)).demoUsers, refreshed: 0, seeded: true }; }
+    res.json(Object.assign({ ok: true, added: r.added, refreshed: r.refreshed, seeded: !!r.seeded }, await debugInfo(req)));
   }));
 
   app.get('/api/admin/debug', adminOnly(async (req, res) => res.json(await debugInfo(req))));
