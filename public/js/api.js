@@ -81,7 +81,7 @@
       block: blockedUserId => req('POST', '/api/blocks', { blocked_user_id: blockedUserId }),
       matches: () => req('GET', '/api/matches').then(fixPhotos),
       messages: (id, after = 0) => req('GET', '/api/matches/' + id + '/messages?after=' + after).then(fixPhotos),
-      sendMessage: (id, body) => req('POST', '/api/matches/' + id + '/messages', { body }),
+      sendMessage: (id, body, image) => req('POST', '/api/matches/' + id + '/messages', image ? { body: body || '', image } : { body }),
       invites: () => req('GET', '/api/invites'),
       createInvite: () => req('POST', '/api/invites', {}),
       revokeInvite: id => req('DELETE', '/api/invites/' + encodeURIComponent(id)),

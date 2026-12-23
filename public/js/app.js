@@ -369,7 +369,10 @@
     shell(topBar() + '<div class="chat-head"><button class="iconbtn" id="backmatches" aria-label="Back to matches">‹</button><img id="chatavatar" src="icons/icon.svg" alt=""><div class="nm" id="chatname"></div>' +
       '<div class="chatmenu-wrap"><button class="iconbtn menubtn" id="chatmenu" type="button" aria-label="Chat options" aria-haspopup="menu" aria-expanded="false">⋮</button>' +
       '<div class="chatmenu" id="chatmenuopts" role="menu" hidden><button type="button" role="menuitem" id="chatreport">⚑ Report</button><button type="button" role="menuitem" class="danger" id="chatblock">⊘ Block</button></div></div></div><div class="msgs" id="msgs"></div>' +
-      '<form class="composer" id="composer"><label class="sr-only" for="msginput">Message</label><input id="msginput" type="text" maxlength="2000" placeholder="Write something human…" autocomplete="off"><button class="btn primary" type="submit">Send</button></form>');
+      '<div class="chatphoto-preview" id="chatphotopreview" hidden><img id="chatphotothumb" alt="Photo to send"><span class="cpp-text">Photo ready<small>Disappears after 24 hours to save space</small></span><button type="button" class="iconbtn" id="chatphotoclear" aria-label="Remove photo">✕</button></div>' +
+      '<form class="composer" id="composer"><button type="button" class="iconbtn photobtn" id="chatphoto" aria-label="Send a photo" title="Send a photo">📷</button><input type="file" id="chatphotofile" accept="image/*" hidden>' +
+      '<label class="sr-only" for="msginput">Message</label><input id="msginput" type="text" maxlength="2000" placeholder="Write something human…" autocomplete="off"><button class="btn primary" type="submit">Send</button></form>');
+    $('.main').classList.add('chat-main');
     $('.main').style.paddingBottom = '90px';
     $('#backmatches').onclick = () => go('matches');
     let chatUser = null;
@@ -391,6 +394,17 @@
     };
     let lastId = 0;
     const seen = new Set();
+    const safePhotoSrc = src => typeof src === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(src) ? src : '';
+    const goneHtml = '<div class="photogone">Photo disappeared after 24 hours</div>';
+    const photoHtml = m => {
+      if (m.image_data) {
+        const src = safePhotoSrc(m.image_data);
+        if (src) return '<button type="button" class="chatphoto" data-copyphoto data-expires="' + esc(m.image_expires_at || '') + '" aria-label="Copy photo" title="Tap to copy"><img src="' + src + '" alt="Chat photo" loading="lazy"></button>' +
+          '<div class="photonote">Disappears after 24 hours to save space · Tap to copy</div>';
+      }
+      if (m.image_expired || m.hasPhoto) return goneHtml;
+      return '';
+    };
     const append = msgs => {
       const box = $('#msgs'); if (!box) return;
       let added = false;
@@ -398,32 +412,108 @@
         if (seen.has(m.id)) continue;
         seen.add(m.id); lastId = Math.max(lastId, m.id); added = true;
         const el = document.createElement('div');
-        el.className = 'msg ' + (m.mine ? 'mine' : 'them');
-        el.innerHTML = esc(m.body) + '<time>' + esc(timeLabel(m.createdAt)) + '</time>';
+        el.className = 'msg ' + (m.mine ? 'mine' : 'them') + (m.image_data || m.image_expired || m.hasPhoto ? ' hasphoto' : '');
+        el.dataset.mid = m.id;
+        el.innerHTML = photoHtml(m) + (m.body ? '<div class="msgtext">' + esc(m.body) + '</div>' : '') + '<time>' + esc(timeLabel(m.createdAt)) + '</time>';
         box.appendChild(el);
       }
       if (added) window.scrollTo(0, document.body.scrollHeight);
     };
+    // Swap photos that have passed their 24 hours for the muted "disappeared" placeholder.
+    const markGone = el => {
+      const btn = el && el.querySelector('.chatphoto'); if (!btn) return;
+      const note = el.querySelector('.photonote'); if (note) note.remove();
+      const gone = document.createElement('div'); gone.className = 'photogone'; gone.textContent = 'Photo disappeared after 24 hours';
+      btn.replaceWith(gone);
+    };
+    const applyPhotoStates = states => {
+      const box = $('#msgs'); if (!box) return;
+      const t = Date.now();
+      for (const s of states || []) if (s.expired) markGone(box.querySelector('.msg[data-mid="' + Number(s.id) + '"]'));
+      $$('.chatphoto[data-expires]', box).forEach(b => { const exp = Date.parse(b.dataset.expires); if (exp && exp <= t) markGone(b.closest('.msg')); });
+    };
+    // Tap a chat photo to copy it (as PNG, for the widest clipboard support).
+    const pngBlobFrom = src => new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+        c.getContext('2d').drawImage(img, 0, 0);
+        c.toBlob(b => b ? resolve(b) : reject(new Error('Could not convert photo.')), 'image/png');
+      };
+      img.onerror = () => reject(new Error('Could not read photo.'));
+      img.src = src;
+    });
+    async function copyChatPhoto(btn) {
+      const img = btn.querySelector('img'); const src = img && img.src;
+      if (!src) return;
+      try {
+        if (!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem === 'undefined') throw new Error('unsupported');
+        const blobP = pngBlobFrom(src);
+        try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blobP })]); }
+        catch { await navigator.clipboard.write([new ClipboardItem({ 'image/png': await blobP })]); }
+        toast('Copied photo!');
+      } catch {
+        // Fallback: download the photo (or open it in a new tab) so it can still be saved or shared.
+        try {
+          const a = document.createElement('a');
+          if ('download' in a) { a.href = src; a.download = 'fumble-photo.jpg'; document.body.appendChild(a); a.click(); a.remove(); toast('Copying isn’t supported here, so the photo was downloaded instead.'); }
+          else { window.open(src, '_blank', 'noopener'); toast('Copying isn’t supported here. Long-press the photo to save it.'); }
+        } catch { toast('Couldn’t copy the photo on this browser.'); }
+      }
+    }
+    $('#msgs').addEventListener('click', e => { const btn = e.target.closest('[data-copyphoto]'); if (btn) copyChatPhoto(btn); });
     const load = async first => {
       try {
         const r = await api.messages(id, first ? 0 : lastId);
         if (first) { chatUser = r.match.user; $('#chatname').textContent = r.match.user.displayName; $('#chatavatar').src = photo(r.match.user); }
         append(r.messages);
+        applyPhotoStates(r.photoStates);
         if (!$('#msgs').children.length && first) $('#msgs').innerHTML = '<p class="hint" style="text-align:center">You’re matched! Someone has to go first…</p>';
       } catch (e) { if (e.status === 404) { toast('Match not found.'); go('matches'); } }
     };
     // Bind the composer before loading messages, so pressing Send on a slow connection
     // can never fall through to a native form submit (which would reload the page).
+    // Photo attach: pick -> compress client-side (<=800 px, <=120 KB, EXIF stripped) -> preview -> Send.
+    let pendingPhoto = null;
+    const showPreview = () => {
+      const pv = $('#chatphotopreview'); if (!pv) return;
+      pv.hidden = !pendingPhoto;
+      if (pendingPhoto) $('#chatphotothumb').src = pendingPhoto;
+      const main = $('.main'); if (main) main.classList.toggle('has-photo-preview', !!pendingPhoto);
+    };
+    const blobToDataUrl = blob => new Promise((resolve, reject) => { const fr = new FileReader(); fr.onload = () => resolve(fr.result); fr.onerror = () => reject(new Error('Could not read that photo.')); fr.readAsDataURL(blob); });
+    $('#chatphoto').onclick = () => $('#chatphotofile').click();
+    $('#chatphotofile').onchange = async e => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      if (file.type && !/^image\//.test(file.type)) { toast('Please choose a photo (JPEG, PNG or WebP).'); return; }
+      const btn = $('#chatphoto'); btn.disabled = true;
+      try {
+        const small = await window.FumbleImage.compressPhoto(file);
+        pendingPhoto = await blobToDataUrl(small);
+        showPreview();
+        $('#msginput').focus();
+      } catch (err) { toast(err.message || 'That photo could not be read.'); }
+      finally { btn.disabled = false; }
+    };
+    $('#chatphotoclear').onclick = () => { pendingPhoto = null; showPreview(); };
+    let sending = false;
     $('#composer').onsubmit = async e => {
       e.preventDefault();
+      if (sending) return;
       const input = $('#msginput'); const body = input.value.trim();
-      if (!body) return;
+      const image = pendingPhoto;
+      if (!body && !image) return;
+      sending = true;
       input.value = '';
       try {
-        const r = await api.sendMessage(id, body);
+        const r = await api.sendMessage(id, body, image || undefined);
         const hint = $('#msgs .hint'); if (hint) hint.remove();
         append([r.message]);
+        if (image && pendingPhoto === image) { pendingPhoto = null; showPreview(); }
       } catch (err) { toast(err.message); input.value = body; }
+      finally { sending = false; }
     };
     await load(true);
     pollTimer = setInterval(() => { if (view === 'chat') load(false); }, 2500);

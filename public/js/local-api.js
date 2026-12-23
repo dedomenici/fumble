@@ -399,30 +399,68 @@
       for (const m of db.matches.filter(m => m.a === u.id || m.b === u.id)) {
         const other = userById(m.a === u.id ? m.b : m.a);
         if (!other || blockedBetween(u.id, other.id)) continue;
+        this._purgeChatPhotos();
         const msgs = db.messages.filter(x => x.match_id === m.id);
         const last = msgs[msgs.length - 1];
         out.push({ id: m.id, user: await publicProfile(other), createdAt: m.at,
-          lastMessage: last ? { id: last.id, body: last.body, mine: last.sender_id === u.id, createdAt: last.at } : null });
+          lastMessage: last ? Object.assign({ id: last.id, body: this._previewBody(last), mine: last.sender_id === u.id, createdAt: last.at }, this._photoFields(last)) : null });
       }
       out.sort((a, b) => String(b.lastMessage ? b.lastMessage.createdAt : b.createdAt).localeCompare(String(a.lastMessage ? a.lastMessage.createdAt : a.createdAt)));
       return { matches: out };
+    },
+    // ---- chat photos (preview): stored as data URLs, cleared 24 hours after sending ----
+    _purgeChatPhotos() {
+      const t = new Date().toISOString();
+      let changed = false;
+      for (const x of db.messages) {
+        if (x.image_data && x.image_expires_at && x.image_expires_at <= t) { x.image_data = null; x.image_expired = 1; changed = true; }
+      }
+      if (changed) save();
+    },
+    _photoFields(x) { return { image_data: x.image_data || null, image_expires_at: x.image_expires_at || null, image_expired: x.image_expired ? 1 : 0, hasPhoto: !!(x.image_data || x.image_expired || x.image_expires_at) }; },
+    _previewBody(x) {
+      if (x.body) return x.body;
+      if (x.image_expired && !x.image_data) return '📷 Photo (disappeared)';
+      if (x.image_data || x.image_expires_at) return '📷 Photo';
+      return x.body || '';
+    },
+    _parseChatImage(image) {
+      if (typeof image !== 'string') throw err(400, 'Please send a JPEG, PNG or WebP photo.');
+      const m = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(image.trim());
+      if (!m) throw err(400, 'Please send a JPEG, PNG or WebP photo.');
+      let bin;
+      try { bin = atob(m[2].replace(/\s+/g, '')); } catch { throw err(400, 'Please send a JPEG, PNG or WebP photo.'); }
+      if (!bin.length) throw err(400, 'Please send a JPEG, PNG or WebP photo.');
+      if (bin.length > 300 * 1024) throw err(400, 'That photo is too large. Try a smaller one.');
+      const b = i => bin.charCodeAt(i);
+      const jpeg = bin.length > 3 && b(0) === 0xff && b(1) === 0xd8 && b(2) === 0xff;
+      const png = bin.length > 8 && b(0) === 0x89 && bin.slice(1, 4) === 'PNG';
+      const webp = bin.length > 12 && bin.slice(0, 4) === 'RIFF' && bin.slice(8, 12) === 'WEBP';
+      if (!jpeg && !png && !webp) throw err(400, 'Please send a JPEG, PNG or WebP photo.');
+      return 'data:' + (jpeg ? 'image/jpeg' : png ? 'image/png' : 'image/webp') + ';base64,' + m[2].replace(/\s+/g, '');
     },
     myMatch(u, id) { const m = db.matches.find(m => m.id === Number(id)); return m && (m.a === u.id || m.b === u.id) && !blockedBetween(m.a, m.b) ? m : null; },
     async messages(matchId, after = 0) {
       const u = me();
       const m = this.myMatch(u, matchId);
       if (!m) throw err(404, 'Match not found.');
+      this._purgeChatPhotos();
       const other = userById(m.a === u.id ? m.b : m.a);
+      const inChat = db.messages.filter(x => x.match_id === m.id);
       return { match: { id: m.id, user: await publicProfile(other) },
-        messages: db.messages.filter(x => x.match_id === m.id && x.id > after).map(x => ({ id: x.id, body: x.body, mine: x.sender_id === u.id, createdAt: x.at })) };
+        messages: inChat.filter(x => x.id > after).map(x => Object.assign({ id: x.id, body: x.body || '', mine: x.sender_id === u.id, createdAt: x.at }, this._photoFields(x))),
+        photoStates: inChat.filter(x => x.image_expires_at || x.image_expired).map(x => ({ id: x.id, expired: !!x.image_expired && !x.image_data, expiresAt: x.image_expires_at || null })) };
     },
-    async sendMessage(matchId, body) {
+    async sendMessage(matchId, body, image) {
       const u = me();
       const m = this.myMatch(u, matchId);
       if (!m) throw err(404, 'Match not found.');
       body = String(body || '').trim().slice(0, 2000);
-      if (!body) throw err(400, 'Write a message first.');
-      const msg = { id: db.nextMsg++, match_id: m.id, sender_id: u.id, body, at: now() };
+      const wantsImage = image !== undefined && image !== null && image !== '';
+      if (!body && !wantsImage) throw err(400, 'Write a message or add a photo first.');
+      const imageData = wantsImage ? this._parseChatImage(image) : null;
+      const expiresAt = wantsImage ? new Date(Date.now() + 24 * 60 * 60e3).toISOString() : null;
+      const msg = { id: db.nextMsg++, match_id: m.id, sender_id: u.id, body, at: now(), image_data: imageData, image_expires_at: expiresAt, image_expired: 0 };
       db.messages.push(msg);
       // Demo profiles reply once, a moment later, so chat feels alive in the preview.
       const otherId = m.a === u.id ? m.b : m.a;
@@ -434,7 +472,7 @@
         db.pending.push({ match_id: m.id, sender_id: otherId, body: replies[(mineCount - 1) % replies.length], due: Date.now() + 2500 });
       }
       save();
-      return { message: { id: msg.id, body, mine: true, createdAt: msg.at } };
+      return { message: Object.assign({ id: msg.id, body, mine: true, createdAt: msg.at }, this._photoFields(msg)) };
     },
 
     // ---- invites (preview) ----

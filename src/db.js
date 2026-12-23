@@ -71,7 +71,21 @@ const ADDED_COLUMNS = [
   ['users', 'invite_quota', 'INTEGER NOT NULL DEFAULT 5'],
   ['users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'suspended', 'INTEGER NOT NULL DEFAULT 0'],
+  // Chat photos: a message can carry text, a photo (data URL), or both. Photos expire after 24 hours.
+  ['messages', 'image_data', 'TEXT'],
+  ['messages', 'image_expires_at', 'TEXT'],
+  ['messages', 'image_expired', 'INTEGER NOT NULL DEFAULT 0'],
 ];
+
+const CHAT_PHOTO_TTL_MS = 24 * 60 * 60e3;
+
+// Clears the data of chat photos whose 24 hours are up, keeping the message (and any text) in place.
+async function purgeExpiredChatPhotos(db, at = new Date()) {
+  const r = await db.run(
+    'UPDATE messages SET image_data = NULL, image_expired = 1 WHERE image_data IS NOT NULL AND image_expires_at IS NOT NULL AND image_expires_at <= ?',
+    [new Date(at).toISOString()]);
+  return r.changes;
+}
 
 const LATER_TABLES = `
    CREATE TABLE IF NOT EXISTS invites (
@@ -201,7 +215,8 @@ async function openDb(opts = {}) {
   const tursoUrl = opts.tursoUrl !== undefined ? opts.tursoUrl : config.tursoUrl;
   const db = tursoUrl ? await openLibsql(tursoUrl, opts.tursoToken ?? config.tursoToken) : await openSqlJs(opts.file || config.dbFile);
   await migrate(db);
+  await purgeExpiredChatPhotos(db);
   return db;
 }
 
-module.exports = { openDb, MIGRATIONS, migrate };
+module.exports = { openDb, MIGRATIONS, migrate, purgeExpiredChatPhotos, CHAT_PHOTO_TTL_MS };

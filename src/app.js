@@ -7,6 +7,7 @@ const multer = require('multer');
 const config = require('./config');
 const { hashPassword, verifyPassword, newToken, hashToken } = require('./auth');
 const { cleanImage } = require('./images');
+const { purgeExpiredChatPhotos, CHAT_PHOTO_TTL_MS } = require('./db');
 const seedLib = require('./seed');
 const { welcomeNewUser } = seedLib;
 const seedData = require('./seed-data');
@@ -37,6 +38,12 @@ function createApp(db, opts = {}) {
   const requireInvite = opts.requireInvite !== undefined ? !!opts.requireInvite : config.requireInvite;
   const defaultQuota = opts.defaultInviteQuota !== undefined ? opts.defaultInviteQuota : config.defaultInviteQuota;
   const adminEmails = new Set((opts.adminEmails !== undefined ? opts.adminEmails : config.adminEmails).map(e => String(e).trim().toLowerCase()).filter(Boolean));
+  // Chat photos: purge expired ones at startup and every 15 minutes. unref() so the timer never keeps a process alive.
+  const purgeChatPhotos = () => purgeExpiredChatPhotos(db).catch(e => console.error('chat photo purge failed:', e && e.message));
+  purgeChatPhotos();
+  const purgeEveryMs = opts.chatPhotoPurgeMs !== undefined ? opts.chatPhotoPurgeMs : 15 * 60e3;
+  if (purgeEveryMs > 0) { const t = setInterval(purgeChatPhotos, purgeEveryMs); if (t.unref) t.unref(); }
+
   const founderInviteCode = opts.founderInviteCode !== undefined ? opts.founderInviteCode : config.founderInviteCode;
   const isAdminEmail = email => adminEmails.has(String(email || '').toLowerCase());
   // Bootstrap (founder invite, ADMIN_EMAIL promotions) runs once before the first request is handled.
@@ -50,7 +57,11 @@ function createApp(db, opts = {}) {
   app.use(securityHeaders({ isProd }));
   app.use((req, res, next) => { boot().then(() => next(), next); });
   app.use(cookieParser());
-  app.use(express.json({ limit: '100kb' }));
+  // Chat messages may carry a compressed photo as a data URL (~160 KB of base64 for a 120 KB JPEG),
+  // so that one route gets a larger JSON limit; everything else stays at 100 KB.
+  const jsonSmall = express.json({ limit: '100kb' });
+  const jsonChat = express.json({ limit: '600kb' });
+  app.use((req, res, next) => (/^\/api\/matches\/\d+\/messages\/?$/.test(req.path) && req.method === 'POST' ? jsonChat : jsonSmall)(req, res, next));
   app.use(express.urlencoded({ extended: false, limit: '20kb' }));
 
   // ---------- Rate limits (per client IP; req.ip honours trust proxy) ----------
@@ -60,6 +71,7 @@ function createApp(db, opts = {}) {
     login: createLimiter({ windowMs: 15 * 60e3, max: rl.login, message: 'Too many login attempts. Try again in a few minutes.' }),
     signup: createLimiter({ windowMs: 60 * 60e3, max: rl.signup, message: 'Too many accounts created from this connection. Try again later.' }),
     photos: createLimiter({ windowMs: 15 * 60e3, max: rl.photos, message: 'Too many photo uploads. Try again in a few minutes.' }),
+    chatPhotos: createLimiter({ windowMs: 15 * 60e3, max: rl.chatPhotos || rl.photos, message: 'You are sending photos very quickly. Try again in a few minutes.' }),
     messages: createLimiter({ windowMs: 60e3, max: rl.messages, message: 'You are sending messages very quickly. Slow down a moment.' }),
     invites: createLimiter({ windowMs: 60 * 60e3, max: rl.invites, message: 'You have created a lot of invite codes. Try again later.' }),
     modMessages: createLimiter({ windowMs: 60e3, max: rl.modMessages, message: 'You are sending messages very quickly. Slow down a moment.' }),
@@ -441,6 +453,39 @@ function createApp(db, opts = {}) {
   }));
 
   // ---------- Matches & chat ----------
+  // Chat photo limits: decoded image size cap (client compresses to ~120 KB).
+  const MAX_CHAT_PHOTO_BYTES = 300 * 1024;
+  const badPhoto = msg => Object.assign(new Error(msg), { status: 400 });
+  // Validates a data URL photo: strict base64, magic-byte type check and metadata stripping via cleanImage.
+  function parseChatImage(image) {
+    if (typeof image !== 'string') throw badPhoto('Please send a JPEG, PNG or WebP photo.');
+    const m = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/\s]+={0,2})$/i.exec(image.trim());
+    if (!m) throw badPhoto('Please send a JPEG, PNG or WebP photo.');
+    const b64 = m[2].replace(/\s+/g, '');
+    if (b64.length > Math.ceil(MAX_CHAT_PHOTO_BYTES / 3) * 4 + 4) throw badPhoto('That photo is too large. Try a smaller one.');
+    const buf = Buffer.from(b64, 'base64');
+    if (!buf.length) throw badPhoto('Please send a JPEG, PNG or WebP photo.');
+    if (buf.length > MAX_CHAT_PHOTO_BYTES) throw badPhoto('That photo is too large. Try a smaller one.');
+    let cleaned;
+    try { cleaned = cleanImage(buf); }
+    catch (e) { throw badPhoto(e.status ? e.message : 'Please send a JPEG, PNG or WebP photo.'); }
+    return 'data:' + cleaned.mime + ';base64,' + cleaned.data.toString('base64');
+  }
+  const hadPhoto = r => !!(r.image_data || r.image_expired || r.image_expires_at);
+  const photoFields = r => ({
+    image_data: r.image_data || null,
+    image_expires_at: r.image_expires_at || null,
+    image_expired: r.image_expired ? 1 : 0,
+    hasPhoto: hadPhoto(r),
+  });
+  const messageView = (r, userId) => Object.assign({ id: r.id, body: r.body || '', mine: r.sender_id === userId, createdAt: r.created_at }, photoFields(r));
+  // Match-list preview: photo-only messages show "📷 Photo" (or that it disappeared).
+  function previewBody(r) {
+    if (r.body) return r.body;
+    if (r.image_expired && !r.image_data) return '📷 Photo (disappeared)';
+    if (hadPhoto(r)) return '📷 Photo';
+    return r.body || '';
+  }
   async function myMatch(userId, matchId) {
     const m = await db.get('SELECT * FROM matches WHERE id = ?', [Number(matchId)]);
     if (!m || !(m.user_a === userId || m.user_b === userId)) return null;
@@ -454,10 +499,11 @@ function createApp(db, opts = {}) {
     for (const m of rows) {
       const other = await db.get('SELECT * FROM users WHERE id = ?', [m.user_a === req.user.id ? m.user_b : m.user_a]);
       if (!other || await blockedBetween(req.user.id, other.id)) continue;
+      await purgeExpiredChatPhotos(db);
       const last = await db.get('SELECT * FROM messages WHERE match_id = ? ORDER BY id DESC LIMIT 1', [m.id]);
       out.push({
         id: m.id, user: await publicProfile(other), createdAt: m.created_at,
-        lastMessage: last ? { body: last.body, mine: last.sender_id === req.user.id, createdAt: last.created_at, id: last.id } : null,
+        lastMessage: last ? Object.assign({ body: previewBody(last), mine: last.sender_id === req.user.id, createdAt: last.created_at, id: last.id }, photoFields(last)) : null,
       });
     }
     out.sort((a, b) => String(b.lastMessage ? b.lastMessage.createdAt : b.createdAt).localeCompare(String(a.lastMessage ? a.lastMessage.createdAt : a.createdAt)));
@@ -468,21 +514,45 @@ function createApp(db, opts = {}) {
     const m = await myMatch(req.user.id, req.params.id);
     if (!m) return res.status(404).json({ error: 'Match not found.' });
     const after = Number(req.query.after) || 0;
+    // Opportunistic purge so an expired photo is never returned, even before the next timer tick.
+    await purgeExpiredChatPhotos(db);
     const rows = await db.all('SELECT * FROM messages WHERE match_id = ? AND id > ? ORDER BY id', [m.id, after]);
     const other = await db.get('SELECT * FROM users WHERE id = ?', [m.user_a === req.user.id ? m.user_b : m.user_a]);
+    // Photo state of every message in the chat (no image data), so clients polling with ?after=
+    // can swap photos that have since disappeared for the "disappeared" placeholder.
+    const states = await db.all('SELECT id, image_data IS NOT NULL AS has_data, image_expired, image_expires_at FROM messages WHERE match_id = ? AND (image_expires_at IS NOT NULL OR image_expired = 1)', [m.id]);
     res.json({
       match: { id: m.id, user: await publicProfile(other) },
-      messages: rows.map(r => ({ id: r.id, body: r.body, mine: r.sender_id === req.user.id, createdAt: r.created_at })),
+      messages: rows.map(r => messageView(r, req.user.id)),
+      photoStates: states.map(s => ({ id: s.id, expired: !!s.image_expired && !s.has_data, expiresAt: s.image_expires_at || null })),
     });
   }));
 
-  app.post('/api/matches/:id/messages', authenticate, limitBy(lim.messages, userOrIp), async (req, res) => {
-    const m = await myMatch(req.user.id, req.params.id);
-    if (!m) return res.status(404).json({ error: 'Match not found.' });
-    const body = String((req.body && req.body.body) || '').trim().slice(0, 2000);
-    if (!body) return res.status(400).json({ error: 'Write a message first.' });
-    const r = await db.run('INSERT INTO messages (match_id,sender_id,body,created_at) VALUES (?,?,?,?)', [m.id, req.user.id, body, now()]);
-    res.status(201).json({ message: { id: r.id, body, mine: true, createdAt: now() } });
+  app.post('/api/matches/:id/messages', authenticate, limitBy(lim.messages, userOrIp), async (req, res, next) => {
+    try {
+      const m = await myMatch(req.user.id, req.params.id);
+      if (!m) return res.status(404).json({ error: 'Match not found.' });
+      const rawBody = req.body && req.body.body;
+      if (rawBody !== undefined && rawBody !== null && typeof rawBody !== 'string') return res.status(400).json({ error: 'Message text must be text.' });
+      const body = String(rawBody || '').trim().slice(0, 2000);
+      const rawImage = req.body && req.body.image;
+      const wantsImage = rawImage !== undefined && rawImage !== null && rawImage !== '';
+      if (!body && !wantsImage) return res.status(400).json({ error: 'Write a message or add a photo first.' });
+      let imageData = null, expiresAt = null;
+      if (wantsImage) {
+        // Photo messages also count against a per-user photo limit.
+        const retry = lim.chatPhotos.check(userOrIp(req));
+        if (retry) { res.set('Retry-After', String(retry)); return res.status(429).json({ error: lim.chatPhotos.message }); }
+        try { imageData = parseChatImage(rawImage); }
+        catch (e) { return res.status(400).json({ error: e.message }); }
+        expiresAt = new Date(Date.now() + CHAT_PHOTO_TTL_MS).toISOString();
+      }
+      const createdAt = now();
+      const r = await db.run('INSERT INTO messages (match_id,sender_id,body,created_at,image_data,image_expires_at,image_expired) VALUES (?,?,?,?,?,?,0)',
+        [m.id, req.user.id, body, createdAt, imageData, expiresAt]);
+      const row = await db.get('SELECT * FROM messages WHERE id = ?', [r.id]);
+      res.status(201).json({ message: Object.assign(messageView(row || { id: r.id, body, sender_id: req.user.id, created_at: createdAt, image_data: imageData, image_expires_at: expiresAt }, req.user.id), { mine: true }) });
+    } catch (e) { next(e); }
   });
 
   // ---------- User invites (chain invites) ----------
