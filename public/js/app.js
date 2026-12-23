@@ -237,7 +237,7 @@
   function showMatch(match) {
     const o = document.createElement('div');
     o.className = 'overlay'; o.id = 'matchoverlay'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true');
-    const colors = ['#c4553b', '#d9a441', '#3e6b5a', '#b5485d'];
+    const colors = ['#0d6662', '#d9a441', '#5aa9a1', '#c4553b'];
     let conf = '';
     for (let i = 0; i < 26; i++) conf += '<i class="confetti" style="left:' + Math.random() * 100 + '%;background:' + colors[i % 4] + ';animation-delay:' + (Math.random() * .5) + 's"></i>';
     o.innerHTML = '<div class="match">' + conf + '<h2>' + esc(B.matchTitle || "It's a match!") + '</h2>' +
