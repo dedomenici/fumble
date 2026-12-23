@@ -8,12 +8,18 @@ const config = require('./config');
 const { hashPassword, verifyPassword, newToken, hashToken } = require('./auth');
 const { cleanImage } = require('./images');
 const { welcomeNewUser } = require('./seed');
+const { createLimiter, limitBy } = require('./ratelimit');
+const { securityHeaders, csrfGuard } = require('./security');
 const S = require('../public/shared.js');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const now = () => new Date().toISOString();
 const parseJson = (s, d) => { try { return JSON.parse(s); } catch { return d; } };
-const safeEq = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+const sha = v => crypto.createHash('sha256').update(String(v)).digest();
+const safeEq = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
+// A throwaway hash so login takes the same time whether or not the email exists (no timing-based enumeration).
+const dummyHashPromise = hashPassword(crypto.randomBytes(16).toString('hex'));
+const PROFILE_COLS = new Set(['display_name', 'birthdate', 'gender', 'city', 'lat', 'lng', 'bio', 'prompts']);
 
 function createApp(db, opts = {}) {
   const app = express();
@@ -21,9 +27,23 @@ function createApp(db, opts = {}) {
   const sitePassword = opts.sitePassword || config.sitePassword;
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
+  const isProd = opts.isProd !== undefined ? opts.isProd : config.isProd;
+  app.use(securityHeaders({ isProd }));
   app.use(cookieParser());
-  app.use(express.json({ limit: '200kb' }));
-  app.use(express.urlencoded({ extended: false }));
+  app.use(express.json({ limit: '100kb' }));
+  app.use(express.urlencoded({ extended: false, limit: '20kb' }));
+
+  // ---------- Rate limits (per client IP; req.ip honours trust proxy) ----------
+  const rl = Object.assign({}, config.rateLimits, opts.rateLimits || {});
+  const lim = {
+    gate: createLimiter({ windowMs: 15 * 60e3, max: rl.gate, message: 'Too many password attempts. Try again in a few minutes.' }),
+    login: createLimiter({ windowMs: 15 * 60e3, max: rl.login, message: 'Too many login attempts. Try again in a few minutes.' }),
+    signup: createLimiter({ windowMs: 60 * 60e3, max: rl.signup, message: 'Too many accounts created from this connection. Try again later.' }),
+    photos: createLimiter({ windowMs: 15 * 60e3, max: rl.photos, message: 'Too many photo uploads. Try again in a few minutes.' }),
+    messages: createLimiter({ windowMs: 60e3, max: rl.messages, message: 'You are sending messages very quickly. Slow down a moment.' }),
+    writes: createLimiter({ windowMs: 60e3, max: rl.writes, message: 'Too many requests. Slow down a moment.' }),
+  };
+  const userOrIp = req => req.user ? 'u:' + req.user.id : 'ip:' + req.ip;
 
   // ---------- CORS (GitHub Pages preview calling a hosted backend) ----------
   app.use('/api', (req, res, next) => {
@@ -39,34 +59,36 @@ function createApp(db, opts = {}) {
     next();
   });
 
+  // CSRF: state-changing requests from browsers must come from this site or an allowed origin.
+  app.use('/api', csrfGuard({ allowedOrigins: config.corsOrigins, allowLocalhost: !isProd }));
+
+  // Never let browsers or proxies cache API responses that carry personal data (photos set their own policy).
+  app.use('/api', (req, res, next) => { if (!req.path.startsWith('/photos/')) res.set('Cache-Control', 'no-store'); next(); });
+
   app.get('/healthz', (req, res) => res.json({ ok: true }));
   // Public: lets a frontend discover that a real backend is here.
   app.get('/api/health', (req, res) => res.json({ ok: true, app: config.brand.name, gated: true }));
 
   // ---------- Site-access gate ----------
-  const gateFails = new Map();
   const gateOk = req => safeEq(req.cookies.fumble_gate || '', gateToken) || safeEq(req.headers['x-site-gate'] || '', gateToken) || safeEq(req.query.g || '', gateToken);
   const crossSite = req => !!req.headers.origin && !req.headers.origin.includes(req.headers.host);
-  function setGateCookie(req, res) {
-    const cross = crossSite(req) || (config.isProd && req.secure);
-    res.cookie('fumble_gate', gateToken, { httpOnly: true, sameSite: cross ? 'none' : 'lax', secure: cross || req.secure, maxAge: 90 * 864e5 });
+  // Cookies: HttpOnly always; Secure in production (Render terminates TLS, trust proxy makes req.secure true)
+  // or whenever the cookie must travel cross-site (SameSite=None requires Secure).
+  function cookieSecurity(req) {
+    const cross = crossSite(req);
+    return { sameSite: cross ? 'none' : 'lax', secure: cross || isProd || !!req.secure };
   }
-  function checkGatePassword(req, res) {
-    const ip = req.ip; const f = gateFails.get(ip) || { n: 0, t: Date.now() };
-    if (Date.now() - f.t > 15 * 60e3) { f.n = 0; f.t = Date.now(); }
-    if (f.n >= 20) return { status: 429, error: 'Too many attempts. Try again in a few minutes.' };
-    if (safeEq(String(req.body.password || ''), sitePassword)) { gateFails.delete(ip); return null; }
-    f.n++; gateFails.set(ip, f);
-    return { status: 401, error: 'That password is not right. Try again.' };
+  function setGateCookie(req, res) {
+    res.cookie('fumble_gate', gateToken, { httpOnly: true, ...cookieSecurity(req), maxAge: 90 * 864e5, path: '/' });
   }
   app.get('/api/gate', (req, res) => res.json({ unlocked: gateOk(req) }));
-  app.post('/api/gate', (req, res) => {
-    const err = checkGatePassword(req, res);
-    if (err) return res.status(err.status).json({ error: err.error });
+  app.post('/api/gate', limitBy(lim.gate), (req, res) => {
+    const pw = req.body && typeof req.body.password === 'string' ? req.body.password : '';
+    if (!safeEq(pw, sitePassword)) return res.status(401).json({ error: 'That password is not right. Try again.' });
     setGateCookie(req, res);
     res.json({ unlocked: true, gateToken });
   });
-  app.post('/api/gate/lock', (req, res) => { res.clearCookie('fumble_gate'); res.json({ unlocked: false }); });
+  app.post('/api/gate/lock', (req, res) => { res.clearCookie('fumble_gate', { httpOnly: true, ...cookieSecurity(req), path: '/' }); res.json({ unlocked: false }); });
 
   // Static frontend. Pages and assets are public shells; all data sits behind /api + the gate.
   app.use(express.static(PUBLIC, { index: 'index.html', maxAge: 0 }));
@@ -74,8 +96,10 @@ function createApp(db, opts = {}) {
   app.use('/api', (req, res, next) => gateOk(req) ? next() : res.status(401).json({ error: 'site_locked' }));
 
   // ---------- Sessions ----------
-  const cookieOpts = req => { const cross = crossSite(req); return { httpOnly: true, sameSite: cross ? 'none' : 'lax', secure: cross || req.secure, maxAge: config.sessionDays * 864e5 }; };
+  const cookieOpts = req => ({ httpOnly: true, ...cookieSecurity(req), maxAge: config.sessionDays * 864e5, path: '/' });
   async function startSession(req, res, userId) {
+    // Opportunistically clear expired sessions.
+    await db.run('DELETE FROM sessions WHERE expires_at <= ?', [now()]);
     const token = newToken();
     const exp = new Date(Date.now() + config.sessionDays * 864e5).toISOString();
     await db.run('INSERT INTO sessions (token_hash,user_id,created_at,expires_at) VALUES (?,?,?,?)', [hashToken(token), userId, now(), exp]);
@@ -93,14 +117,18 @@ function createApp(db, opts = {}) {
     const row = await db.get('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?', [hashToken(t), now()]);
     return row || null;
   }
-  const requireUser = fn => async (req, res, next) => {
+  async function authenticate(req, res, next) {
     try {
       const u = await currentUser(req);
       if (!u) return res.status(401).json({ error: 'Please log in.' });
       req.user = u;
-      await fn(req, res, next);
+      next();
     } catch (e) { next(e); }
-  };
+  }
+  // requireUser(handler): authenticate, then run the handler (errors go to the error handler).
+  const requireUser = fn => [authenticate, async (req, res, next) => {
+    try { await fn(req, res, next); } catch (e) { next(e); }
+  }];
   const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   // ---------- Serialisers ----------
@@ -124,8 +152,7 @@ function createApp(db, opts = {}) {
   }
 
   // ---------- Auth ----------
-  const authFails = new Map();
-  app.post('/api/auth/signup', wrap(async (req, res) => {
+  app.post('/api/auth/signup', limitBy(lim.signup), wrap(async (req, res) => {
     const v = S.validateSignup(req.body || {});
     if (v.error) return res.status(400).json({ error: v.error });
     const { email, password, displayName } = v.value;
@@ -137,18 +164,16 @@ function createApp(db, opts = {}) {
     res.status(201).json({ user: await meProfile(await db.get('SELECT * FROM users WHERE id = ?', [r.id])), token });
   }));
 
-  app.post('/api/auth/login', wrap(async (req, res) => {
-    const email = String(req.body.email || '').trim().toLowerCase();
-    const key = req.ip + '|' + email;
-    const f = authFails.get(key) || { n: 0, t: Date.now() };
-    if (Date.now() - f.t > 15 * 60e3) { f.n = 0; f.t = Date.now(); }
-    if (f.n >= 10) return res.status(429).json({ error: 'Too many attempts. Try again in a few minutes.' });
+  app.post('/api/auth/login', limitBy(lim.login), wrap(async (req, res) => {
+    const body = req.body || {};
+    const email = String(typeof body.email === 'string' ? body.email : '').normalize('NFKC').trim().toLowerCase().slice(0, 200);
+    const password = typeof body.password === 'string' ? body.password.slice(0, 200) : '';
     const u = await db.get('SELECT * FROM users WHERE email = ?', [email]);
-    if (!u || !(await verifyPassword(String(req.body.password || ''), u.password_hash))) {
-      f.n++; authFails.set(key, f);
-      return res.status(401).json({ error: 'Email or password is not right.' });
-    }
-    authFails.delete(key);
+    const ok = u ? await verifyPassword(password, u.password_hash) : (await verifyPassword(password, await dummyHashPromise), false);
+    if (!ok) return res.status(401).json({ error: 'Email or password is not right.' });
+    // Rotate: if this browser already had a session, retire it.
+    const prev = readToken(req);
+    if (prev) await db.run('DELETE FROM sessions WHERE token_hash = ?', [hashToken(prev)]);
     const token = await startSession(req, res, u.id);
     res.json({ user: await meProfile(u), token });
   }));
@@ -156,7 +181,7 @@ function createApp(db, opts = {}) {
   app.post('/api/auth/logout', wrap(async (req, res) => {
     const t = readToken(req);
     if (t) await db.run('DELETE FROM sessions WHERE token_hash = ?', [hashToken(t)]);
-    res.clearCookie('fumble_session');
+    res.clearCookie('fumble_session', { httpOnly: true, ...cookieSecurity(req), path: '/' });
     res.json({ ok: true });
   }));
 
@@ -166,7 +191,7 @@ function createApp(db, opts = {}) {
   app.put('/api/me/profile', requireUser(async (req, res) => {
     const v = S.validateProfile(req.body || {}, req.user);
     if (v.error) return res.status(400).json({ error: v.error });
-    const cols = Object.keys(v.value);
+    const cols = Object.keys(v.value).filter(c => PROFILE_COLS.has(c));
     if (cols.length) {
       await db.run(`UPDATE users SET ${cols.map(c => c + ' = ?').join(', ')}, updated_at = ? WHERE id = ?`, [...cols.map(c => v.value[c]), now(), req.user.id]);
     }
@@ -183,11 +208,11 @@ function createApp(db, opts = {}) {
   }));
 
   // ---------- Photos ----------
-  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxPhotoBytes, files: config.maxPhotos } });
-  app.post('/api/me/photos', requireUser(async (req, res) => {
+  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxPhotoBytes, files: config.maxPhotos, fields: 5, parts: config.maxPhotos + 5 } });
+  app.post('/api/me/photos', authenticate, limitBy(lim.photos, userOrIp), async (req, res, next) => {
     upload.array('photos', config.maxPhotos)(req, res, async err => {
       try {
-        if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Photos must be under 3 MB each.' : 'Upload failed.' });
+        if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Photos must be under 3 MB each.' : err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE' ? `You can upload up to ${config.maxPhotos} photos at a time.` : 'Upload failed.' });
         const files = req.files || [];
         if (!files.length) return res.status(400).json({ error: 'No photo received.' });
         const count = (await db.get('SELECT COUNT(*) AS n FROM photos WHERE user_id = ?', [req.user.id])).n;
@@ -201,10 +226,10 @@ function createApp(db, opts = {}) {
         res.status(201).json({ photos: await photosOf(req.user.id) });
       } catch (e) { if (e.status) return res.status(e.status).json({ error: e.message }); next(e); }
     });
-  }));
+  });
 
   app.put('/api/me/photos/order', requireUser(async (req, res) => {
-    const ids = Array.isArray(req.body.ids) ? req.body.ids.map(String) : [];
+    const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.map(String) : [];
     const mine = (await db.all('SELECT id FROM photos WHERE user_id = ?', [req.user.id])).map(p => p.id);
     if (ids.length !== mine.length || !ids.every(id => mine.includes(id))) return res.status(400).json({ error: 'Photo order must list each of your photos once.' });
     await db.batch(ids.map((id, i) => ['UPDATE photos SET position = ? WHERE id = ? AND user_id = ?', [i, id, req.user.id]]));
@@ -215,7 +240,7 @@ function createApp(db, opts = {}) {
     const r = await db.run('DELETE FROM photos WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
     if (!r.changes) return res.status(404).json({ error: 'Photo not found.' });
     const rest = await db.all('SELECT id FROM photos WHERE user_id = ? ORDER BY position, created_at', [req.user.id]);
-    await db.batch(rest.map((p, i) => ['UPDATE photos SET position = ? WHERE id = ?', [i, p.id]]));
+    await db.batch(rest.map((p, i) => ['UPDATE photos SET position = ? WHERE id = ? AND user_id = ?', [i, p.id, req.user.id]]));
     res.json({ photos: await photosOf(req.user.id) });
   }));
 
@@ -224,9 +249,11 @@ function createApp(db, opts = {}) {
     const row = await db.get('SELECT mime, data FROM photos WHERE id = ?', [req.params.id]);
     if (!row) return res.status(404).json({ error: 'Photo not found.' });
     const data = Buffer.from(row.data instanceof ArrayBuffer ? new Uint8Array(row.data) : row.data);
-    res.set('Content-Type', row.mime);
+    res.set('Content-Type', ['image/jpeg', 'image/png', 'image/webp'].includes(row.mime) ? row.mime : 'application/octet-stream');
     res.set('Cache-Control', 'private, max-age=86400');
     res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Content-Disposition', 'inline');
+    res.set('Cross-Origin-Resource-Policy', 'cross-origin'); // the GitHub Pages preview shows these in <img>
     res.send(data);
   }));
 
@@ -251,9 +278,10 @@ function createApp(db, opts = {}) {
     res.json({ candidates: out, profileComplete: S.profileComplete(me, (await photosOf(me.id)).length) });
   }));
 
-  app.post('/api/swipe', requireUser(async (req, res) => {
-    const toId = Number(req.body.userId);
-    const direction = req.body.direction === 'like' ? 'like' : req.body.direction === 'pass' ? 'pass' : null;
+  app.post('/api/swipe', authenticate, limitBy(lim.writes, userOrIp), async (req, res) => {
+    const sb = req.body || {};
+    const toId = Number(sb.userId);
+    const direction = sb.direction === 'like' ? 'like' : req.body.direction === 'pass' ? 'pass' : null;
     if (!direction || !toId) return res.status(400).json({ error: 'Send userId and direction (like or pass).' });
     if (toId === req.user.id) return res.status(400).json({ error: 'You cannot swipe on yourself.' });
     const target = await db.get('SELECT * FROM users WHERE id = ?', [toId]);
@@ -271,7 +299,7 @@ function createApp(db, opts = {}) {
       }
     }
     res.json({ ok: true, matched, match });
-  }));
+  });
 
   // Lets people revisit passes (handy while testing).
   app.post('/api/discover/reset-passes', requireUser(async (req, res) => {
@@ -313,17 +341,23 @@ function createApp(db, opts = {}) {
     });
   }));
 
-  app.post('/api/matches/:id/messages', requireUser(async (req, res) => {
+  app.post('/api/matches/:id/messages', authenticate, limitBy(lim.messages, userOrIp), async (req, res) => {
     const m = await myMatch(req.user.id, req.params.id);
     if (!m) return res.status(404).json({ error: 'Match not found.' });
-    const body = String(req.body.body || '').trim().slice(0, 2000);
+    const body = String((req.body && req.body.body) || '').trim().slice(0, 2000);
     if (!body) return res.status(400).json({ error: 'Write a message first.' });
     const r = await db.run('INSERT INTO messages (match_id,sender_id,body,created_at) VALUES (?,?,?,?)', [m.id, req.user.id, body, now()]);
     res.status(201).json({ message: { id: r.id, body, mine: true, createdAt: now() } });
-  }));
+  });
 
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
   app.use((err, req, res, next) => {
+    // Body-parser / client errors: answer with their 4xx status, never a stack trace.
+    const status = Number(err.status || err.statusCode) || 500;
+    if (status >= 400 && status < 500) {
+      const msg = err.type === 'entity.too.large' ? 'That request is too large.' : err.type === 'entity.parse.failed' ? 'That request could not be read.' : 'Bad request.';
+      return res.status(status).json({ error: msg });
+    }
     console.error(err);
     res.status(500).json({ error: 'Something went wrong on our side.' });
   });

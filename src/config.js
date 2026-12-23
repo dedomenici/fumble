@@ -39,4 +39,13 @@ module.exports = {
   maxPhotos: 5,
   maxPhotoBytes: 3 * 1024 * 1024,
   isProd: process.env.NODE_ENV === 'production',
+  // Requests allowed per window (see src/ratelimit.js). Override with RATE_LIMIT_<NAME> env vars if needed.
+  rateLimits: {
+    gate: Number(process.env.RATE_LIMIT_GATE) || 20,        // per IP / 15 min (site password attempts)
+    login: Number(process.env.RATE_LIMIT_LOGIN) || 20,      // per IP / 15 min
+    signup: Number(process.env.RATE_LIMIT_SIGNUP) || 15,    // per IP / hour
+    photos: Number(process.env.RATE_LIMIT_PHOTOS) || 40,    // per user / 15 min
+    messages: Number(process.env.RATE_LIMIT_MESSAGES) || 40, // per user / minute
+    writes: Number(process.env.RATE_LIMIT_WRITES) || 120,   // per user / minute (swipes)
+  },
 };

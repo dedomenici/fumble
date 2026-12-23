@@ -93,7 +93,7 @@
       (signup ? '<label for="aname">Your name</label><input id="aname" name="displayName" type="text" autocomplete="given-name" maxlength="40">' : '') +
       '<label for="aemail">Email</label><input id="aemail" name="email" type="email" autocomplete="email">' +
       '<label for="apw">Password</label><input id="apw" name="password" type="password" autocomplete="' + (signup ? 'new-password' : 'current-password') + '">' +
-      (signup ? '<div class="hint">At least 8 characters.</div>' : '') +
+      (signup ? '<div class="hint">At least 8 characters. Avoid common passwords.</div>' : '') +
       (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') +
       '<div style="margin-top:18px"><button class="btn primary block" type="submit">' + (signup ? 'Start fumbling' : 'Log in') + '</button></div>' +
       '</form>' +

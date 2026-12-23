@@ -32,12 +32,26 @@
   const str = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
   const fail = msg => ({ error: msg });
 
+  // Basic strength check: block the passwords attackers try first, and passwords built from the email.
+  const COMMON = new Set(['password', 'password1', 'password123', 'passw0rd', '12345678', '123456789', '1234567890', 'qwertyui', 'qwerty123', 'qwertyuiop', 'iloveyou', 'letmein1', 'letmein123', 'welcome1', 'welcome123', 'abc12345', 'football', 'princess', 'sunshine', 'admin123', 'monkey123', 'dragon123', '11111111', '00000000', 'trustno1', 'baseball', 'superman', 'starwars', 'whatever', 'computer', 'liverpool', 'arsenal1', 'chelsea1', 'london123', 'fumble123', 'intentionality']);
+  function passwordWeakness(password, email) {
+    const p = password.toLowerCase();
+    if (COMMON.has(p) || COMMON.has(p.replace(/[0-9!._-]+$/, ''))) return 'That password is too easy to guess. Please choose a less common one.';
+    if (/^(.)\1+$/.test(password) || /^(0123456789|1234567890|abcdefghij)/.test(p)) return 'That password is too easy to guess. Please choose a less common one.';
+    const local = String(email || '').split('@')[0];
+    if (local.length >= 3 && p.includes(local)) return 'Please choose a password that does not contain your email address.';
+    if (new Set(p).size < 4) return 'That password is too easy to guess. Please use a mix of characters.';
+    return null;
+  }
+
   function validateSignup(b) {
-    const email = str(b.email, 200).toLowerCase();
+    const email = str(b.email, 200).normalize('NFKC').toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail('Please enter a valid email address.');
     const password = String(b.password || '');
     if (password.length < 8) return fail('Passwords need at least 8 characters.');
     if (password.length > 200) return fail('That password is too long.');
+    const weak = passwordWeakness(password, email);
+    if (weak) return fail(weak);
     const displayName = str(b.displayName, 40);
     if (!displayName) return fail('What should people call you?');
     return { value: { email, password, displayName } };

@@ -35,7 +35,7 @@ function client() {
 }
 async function unlocked() { const c = client(); const r = await c('POST', '/api/gate', { password: 'intentionality' }); assert.equal(r.status, 200); return c; }
 async function signup(c, email, name = 'Test Person') {
-  const r = await c('POST', '/api/auth/signup', { email, password: 'password123', displayName: name });
+  const r = await c('POST', '/api/auth/signup', { email, password: 'Purple-Kettle-42', displayName: name });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   return r.data;
 }
@@ -76,7 +76,7 @@ test('signup, login, logout, and scrypt password hashes', async () => {
   assert.ok(s.token);
   const row = await db.get('SELECT password_hash FROM users WHERE email = ?', ['new@example.com']);
   assert.ok(row.password_hash.startsWith('scrypt$'));
-  assert.ok(!row.password_hash.includes('password123'));
+  assert.ok(!row.password_hash.includes('Purple-Kettle-42'));
   assert.equal((await c('GET', '/api/me')).data.user.email, 'new@example.com');
   // bearer token works too
   const fresh = await unlocked();
@@ -84,10 +84,10 @@ test('signup, login, logout, and scrypt password hashes', async () => {
   assert.equal((await c('POST', '/api/auth/logout')).status, 200);
   assert.equal((await c('GET', '/api/me')).status, 401);
   assert.equal((await c('POST', '/api/auth/login', { email: 'new@example.com', password: 'wrong-password' })).status, 401);
-  const li = await c('POST', '/api/auth/login', { email: 'NEW@example.com', password: 'password123' });
+  const li = await c('POST', '/api/auth/login', { email: 'NEW@example.com', password: 'Purple-Kettle-42' });
   assert.equal(li.status, 200);
   assert.equal((await c('GET', '/api/me')).status, 200);
-  assert.equal((await c('POST', '/api/auth/signup', { email: 'new@example.com', password: 'password123', displayName: 'Dup' })).status, 409);
+  assert.equal((await c('POST', '/api/auth/signup', { email: 'new@example.com', password: 'Purple-Kettle-42', displayName: 'Dup' })).status, 409);
   assert.equal((await c('POST', '/api/auth/signup', { email: 'short@example.com', password: 'short', displayName: 'X' })).status, 400);
 });
 

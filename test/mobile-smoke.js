@@ -41,7 +41,7 @@ async function flow(browser, url, label, shots) {
   const email = 'smoke' + Date.now() + '@example.com';
   await page.type('#aname', 'Casey');
   await page.type('#aemail', email);
-  await page.type('#apw', 'password123');
+  await page.type('#apw', 'Purple-Kettle-42');
   await page.click('#authform button[type=submit]');
   await page.waitForSelector('#profileform');
   check('sign up leads to profile setup', true);

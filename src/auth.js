@@ -1,7 +1,7 @@
 // Password hashing (crypto.scrypt) and session tokens.
 const crypto = require('crypto');
 
-const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
+const SCRYPT = { N: 32768, r: 8, p: 1, keylen: 64 }; // ~32 MB memory per hash; stored in each hash, so older hashes still verify
 
 function scrypt(password, salt, p = SCRYPT) {
   return new Promise((resolve, reject) =>
