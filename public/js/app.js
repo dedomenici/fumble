@@ -41,7 +41,7 @@
     const b = [];
     if (c.hasChildren === 'yes') b.push('<span class="badge kids">Has children</span>');
     else if (c.hasChildren === 'no') b.push('<span class="badge kids">No children</span>');
-    (c.relationshipTypes || []).forEach(id => b.push('<span class="badge rel' + (id === 'enm' ? ' enm' : '') + '">' + esc(relLabel(id)) + '</span>'));
+    (c.relationshipTypes || []).forEach(id => b.push('<span class="badge rel">' + esc(relLabel(id)) + '</span>'));
     return b.length ? '<div class="badges traitbadges">' + b.join('') + '</div>' : '';
   }
   const photo = (u, i = 0) => (u && u.photos && u.photos[i] && u.photos[i].url) || 'icons/icon.svg';
