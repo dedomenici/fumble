@@ -1,0 +1,15 @@
+# secrets / local config
+.env
+.env.*
+!.env.example
+# dependencies
+node_modules/
+# runtime data
+data/
+*.sqlite
+*.sqlite.tmp
+# test artefacts (screenshots are for review, not committed)
+screenshots/
+# misc
+npm-debug.log*
+.DS_Store

@@ -1,0 +1,310 @@
+// Local preview backend: the whole app running in the browser, used on static hosting
+// (GitHub Pages) when no live server is reachable. Data lives in localStorage; uploaded
+// photos live in IndexedDB. Same method names and results as the live API client.
+(function () {
+  const S = window.FUMBLE_SHARED, O = window.FUMBLE_OPTIONS, D = window.FUMBLE_DEMO;
+  const KEY = 'fumble.local.v1';
+  const now = () => new Date().toISOString();
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+  const err = (status, message) => Object.assign(new Error(message), { status });
+  const clone = x => JSON.parse(JSON.stringify(x));
+
+  // ---- IndexedDB for uploaded photo blobs ----
+  let idbP;
+  function idb() {
+    if (!idbP) idbP = new Promise((res, rej) => {
+      const r = indexedDB.open('fumble-photos', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('photos');
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    return idbP;
+  }
+  async function idbOp(mode, fn) {
+    const db = await idb();
+    return new Promise((res, rej) => {
+      const tx = db.transaction('photos', mode); const st = tx.objectStore('photos');
+      const req = fn(st); tx.oncomplete = () => res(req && req.result); tx.onerror = () => rej(tx.error);
+    });
+  }
+  const urlCache = new Map();
+
+  // ---- password hashing (PBKDF2 via WebCrypto; the server uses scrypt) ----
+  const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+  async function hashPw(pw, saltHex) {
+    saltHex = saltHex || hex(crypto.getRandomValues(new Uint8Array(16)));
+    if (!crypto.subtle) return 'plain$' + pw; // non-secure context fallback (preview only)
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(saltHex), iterations: 120000, hash: 'SHA-256' }, key, 256);
+    return 'pbkdf2$' + saltHex + '$' + hex(bits);
+  }
+  async function checkPw(pw, stored) {
+    if (stored.startsWith('plain$')) return stored === 'plain$' + pw;
+    const [, salt] = stored.split('$');
+    return (await hashPw(pw, salt)) === stored;
+  }
+
+  // ---- state ----
+  let db = null;
+  function load() { try { db = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { db = null; } }
+  function save() { localStorage.setItem(KEY, JSON.stringify(db)); }
+
+  function demoPhotos(key, n) {
+    const arr = [{ id: uid(), url: 'demo/' + key + '.jpg' }];
+    if (n > 1) arr.push({ id: uid(), url: 'demo/' + key + '-2.jpg' });
+    return arr;
+  }
+  function mkUser(p, id, email, pwHash, isDemo) {
+    const ll = S.locate(p.city);
+    return {
+      id, email, password_hash: pwHash, is_demo: isDemo ? 1 : 0, demo_key: p.key || null,
+      display_name: p.name || '', birthdate: p.birthdate || null, gender: p.gender || null, city: p.city || '',
+      lat: ll ? ll[0] : null, lng: ll ? ll[1] : null, bio: p.bio || '', prompts: p.prompts || {}, prefs: p.prefs || {},
+      photos: p.key ? demoPhotos(p.key, p.photos || 1) : [], created_at: now(),
+    };
+  }
+  function like(from, to) {
+    db.swipes = db.swipes.filter(s => !(s.from === from && s.to === to));
+    db.swipes.push({ from, to, direction: 'like', at: now() });
+  }
+  function makeMatch(a, b) {
+    const [x, y] = a < b ? [a, b] : [b, a];
+    like(a, b); like(b, a);
+    let m = db.matches.find(m => m.a === x && m.b === y);
+    if (!m) { m = { id: db.nextMatch++, a: x, b: y, at: now() }; db.matches.push(m); }
+    return m;
+  }
+  function addMsg(matchId, sender, body) { db.messages.push({ id: db.nextMsg++, match_id: matchId, sender_id: sender, body, at: now() }); }
+
+  async function seed() {
+    const pw = await hashPw(D.password);
+    db = { users: [], swipes: [], matches: [], messages: [], nextUser: 1, nextMatch: 1, nextMsg: 1, session: null };
+    const robin = mkUser(D.viewer, db.nextUser++, D.viewer.email, pw, true);
+    db.users.push(robin);
+    const ids = {};
+    for (const p of D.profiles) { const u = mkUser(p, db.nextUser++, p.key + '@demo.fumble.app', pw, true); db.users.push(u); ids[p.key] = u.id; }
+    for (const p of D.profiles) {
+      if (p.likesViewer) like(ids[p.key], robin.id);
+      if (p.matched) {
+        const m = makeMatch(robin.id, ids[p.key]);
+        for (const [who, body] of p.chat || []) addMsg(m.id, who === 'me' ? robin.id : ids[p.key], body);
+      }
+    }
+    save();
+  }
+  function welcomeNewUser(userId) {
+    const byKey = Object.fromEntries(db.users.filter(u => u.demo_key).map(u => [u.demo_key, u.id]));
+    for (const p of D.profiles.filter(p => p.likesViewer)) if (byKey[p.key]) like(byKey[p.key], userId);
+    if (byKey.priya) {
+      const m = makeMatch(userId, byKey.priya);
+      addMsg(m.id, byKey.priya, "Hi, I'm Priya! Welcome to the app. Say hello whenever you like.");
+    }
+  }
+
+  const me = () => { const u = db.session && db.users.find(u => u.id === db.session); if (!u) throw err(401, 'Please log in.'); return u; };
+  const userById = id => db.users.find(u => u.id === Number(id));
+
+  async function photoUrl(p) {
+    if (!p.blobKey) return p.url;
+    if (urlCache.has(p.blobKey)) return urlCache.get(p.blobKey);
+    const blob = await idbOp('readonly', st => st.get(p.blobKey));
+    const url = blob ? URL.createObjectURL(blob) : '';
+    urlCache.set(p.blobKey, url);
+    return url;
+  }
+  async function photosOf(u) {
+    const out = [];
+    for (let i = 0; i < u.photos.length; i++) out.push({ id: u.photos[i].id, url: await photoUrl(u.photos[i]), position: i });
+    return out;
+  }
+  async function publicProfile(u) {
+    return { id: u.id, displayName: u.display_name, age: S.ageFrom(u.birthdate), gender: u.gender, city: u.city, bio: u.bio,
+      prompts: clone(u.prompts || {}), lookingFor: S.parsePrefs(u.prefs).lookingFor, photos: await photosOf(u) };
+  }
+  async function meProfile(u) {
+    return Object.assign(await publicProfile(u), { email: u.email, birthdate: u.birthdate, prefs: S.parsePrefs(u.prefs), profileComplete: S.profileComplete(u, u.photos.length) });
+  }
+  const prefsRow = u => Object.assign({}, u, { prefs: JSON.stringify(u.prefs || {}) });
+
+  async function resizeImage(file) {
+    // Shrink uploads so IndexedDB stays small, and re-encode (drops EXIF/GPS).
+    try {
+      const bmp = await createImageBitmap(file);
+      const scale = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.86));
+    } catch { return file; }
+  }
+
+  const api = {
+    mode: 'local',
+    base: '',
+    async init() { load(); if (!db) await seed(); },
+    async resetLocal() {
+      try { await idbOp('readwrite', st => st.clear()); } catch {}
+      localStorage.removeItem(KEY); db = null; await seed();
+    },
+
+    async signup({ email, password, displayName }) {
+      const v = S.validateSignup({ email, password, displayName });
+      if (v.error) throw err(400, v.error);
+      if (db.users.some(u => u.email === v.value.email)) throw err(409, 'There is already an account with that email. Try logging in.');
+      const u = mkUser({ name: v.value.displayName }, db.nextUser++, v.value.email, await hashPw(v.value.password), false);
+      db.users.push(u); welcomeNewUser(u.id); db.session = u.id; save();
+      return { user: await meProfile(u) };
+    },
+    async login({ email, password }) {
+      const u = db.users.find(u => u.email === String(email || '').trim().toLowerCase());
+      if (!u || !(await checkPw(String(password || ''), u.password_hash))) throw err(401, 'Email or password is not right.');
+      db.session = u.id; save();
+      return { user: await meProfile(u) };
+    },
+    async logout() { db.session = null; save(); return { ok: true }; },
+    async me() { try { return { user: await meProfile(me()) }; } catch { return { user: null }; } },
+
+    async updateProfile(body) {
+      const u = me();
+      const v = S.validateProfile(body, u);
+      if (v.error) throw err(400, v.error);
+      const val = Object.assign({}, v.value);
+      if (val.prompts !== undefined) val.prompts = JSON.parse(val.prompts);
+      Object.assign(u, val); save();
+      return { user: await meProfile(u) };
+    },
+    async getPreferences() { return { prefs: S.parsePrefs(me().prefs) }; },
+    async updatePreferences(body) {
+      const u = me();
+      const v = S.validatePrefs(body);
+      if (v.error) throw err(400, v.error);
+      u.prefs = Object.assign(S.parsePrefs(u.prefs), v.value); save();
+      return { prefs: u.prefs };
+    },
+
+    async uploadPhotos(files) {
+      const u = me();
+      if (!files.length) throw err(400, 'No photo received.');
+      if (u.photos.length + files.length > 6) throw err(400, 'You can have up to 6 photos.');
+      for (const f of files) {
+        if (!/^image\/(jpeg|png|webp)$/.test(f.type)) throw err(415, 'Please upload a JPEG, PNG or WebP image.');
+        const blob = await resizeImage(f);
+        const key = uid();
+        await idbOp('readwrite', st => st.put(blob, key));
+        u.photos.push({ id: key, blobKey: key });
+      }
+      save();
+      return { photos: await photosOf(u) };
+    },
+    async deletePhoto(id) {
+      const u = me();
+      const p = u.photos.find(p => p.id === id);
+      if (!p) throw err(404, 'Photo not found.');
+      if (p.blobKey) { try { await idbOp('readwrite', st => st.delete(p.blobKey)); } catch {} }
+      u.photos = u.photos.filter(p => p.id !== id); save();
+      return { photos: await photosOf(u) };
+    },
+    async reorderPhotos(ids) {
+      const u = me();
+      const mine = u.photos.map(p => p.id);
+      if (ids.length !== mine.length || !ids.every(id => mine.includes(id))) throw err(400, 'Photo order must list each of your photos once.');
+      u.photos = ids.map(id => u.photos.find(p => p.id === id)); save();
+      return { photos: await photosOf(u) };
+    },
+
+    async discover() {
+      const u = me();
+      const swiped = new Set(db.swipes.filter(s => s.from === u.id).map(s => s.to));
+      const likedMe = new Set(db.swipes.filter(s => s.to === u.id && s.direction === 'like').map(s => s.from));
+      const out = [];
+      for (const c of db.users) {
+        if (c.id === u.id || swiped.has(c.id) || !c.photos.length) continue;
+        if (!S.compatible(prefsRow(u), prefsRow(c))) continue;
+        const p = await publicProfile(c);
+        const d = S.distanceKm(u, c);
+        p.distanceKm = d == null ? null : Math.round(d);
+        p._liked = likedMe.has(c.id) ? 0 : 1;
+        out.push(p);
+      }
+      out.sort((a, b) => a._liked - b._liked);
+      out.forEach(p => delete p._liked);
+      return { candidates: out, profileComplete: S.profileComplete(u, u.photos.length) };
+    },
+    async swipe(userId, direction) {
+      const u = me();
+      const toId = Number(userId);
+      if (!['like', 'pass'].includes(direction) || !toId) throw err(400, 'Send userId and direction.');
+      const target = userById(toId);
+      if (!target) throw err(404, 'That person is no longer here.');
+      db.swipes = db.swipes.filter(s => !(s.from === u.id && s.to === toId));
+      db.swipes.push({ from: u.id, to: toId, direction, at: now() });
+      let matched = false, match = null;
+      if (direction === 'like' && db.swipes.some(s => s.from === toId && s.to === u.id && s.direction === 'like')) {
+        const m = makeMatch(u.id, toId); matched = true; match = { id: m.id, user: await publicProfile(target) };
+      }
+      save();
+      return { ok: true, matched, match };
+    },
+    async resetPasses() {
+      const u = me();
+      const before = db.swipes.length;
+      db.swipes = db.swipes.filter(s => !(s.from === u.id && s.direction === 'pass'));
+      save();
+      return { restored: before - db.swipes.length };
+    },
+
+    async matches() {
+      const u = me();
+      const out = [];
+      for (const m of db.matches.filter(m => m.a === u.id || m.b === u.id)) {
+        const other = userById(m.a === u.id ? m.b : m.a);
+        if (!other) continue;
+        const msgs = db.messages.filter(x => x.match_id === m.id);
+        const last = msgs[msgs.length - 1];
+        out.push({ id: m.id, user: await publicProfile(other), createdAt: m.at,
+          lastMessage: last ? { id: last.id, body: last.body, mine: last.sender_id === u.id, createdAt: last.at } : null });
+      }
+      out.sort((a, b) => String(b.lastMessage ? b.lastMessage.createdAt : b.createdAt).localeCompare(String(a.lastMessage ? a.lastMessage.createdAt : a.createdAt)));
+      return { matches: out };
+    },
+    myMatch(u, id) { const m = db.matches.find(m => m.id === Number(id)); return m && (m.a === u.id || m.b === u.id) ? m : null; },
+    async messages(matchId, after = 0) {
+      const u = me();
+      const m = this.myMatch(u, matchId);
+      if (!m) throw err(404, 'Match not found.');
+      const other = userById(m.a === u.id ? m.b : m.a);
+      return { match: { id: m.id, user: await publicProfile(other) },
+        messages: db.messages.filter(x => x.match_id === m.id && x.id > after).map(x => ({ id: x.id, body: x.body, mine: x.sender_id === u.id, createdAt: x.at })) };
+    },
+    async sendMessage(matchId, body) {
+      const u = me();
+      const m = this.myMatch(u, matchId);
+      if (!m) throw err(404, 'Match not found.');
+      body = String(body || '').trim().slice(0, 2000);
+      if (!body) throw err(400, 'Write a message first.');
+      const msg = { id: db.nextMsg++, match_id: m.id, sender_id: u.id, body, at: now() };
+      db.messages.push(msg);
+      // Demo profiles reply once, a moment later, so chat feels alive in the preview.
+      const otherId = m.a === u.id ? m.b : m.a;
+      const other = userById(otherId);
+      const mineCount = db.messages.filter(x => x.match_id === m.id && x.sender_id === u.id).length;
+      if (other && other.is_demo && mineCount <= 2) {
+        const replies = ['Love that. Tell me more?', 'Ha, yes! When are you free this week?', 'That sounds lovely. Coffee sometime?'];
+        db.pending = db.pending || [];
+        db.pending.push({ match_id: m.id, sender_id: otherId, body: replies[(mineCount - 1) % replies.length], due: Date.now() + 2500 });
+      }
+      save();
+      return { message: { id: msg.id, body, mine: true, createdAt: msg.at } };
+    },
+    deliverPending() {
+      if (!db.pending || !db.pending.length) return;
+      const due = db.pending.filter(p => p.due <= Date.now());
+      db.pending = db.pending.filter(p => p.due > Date.now());
+      for (const p of due) addMsg(p.match_id, p.sender_id, p.body);
+      if (due.length) save();
+    },
+  };
+  const origMessages = api.messages;
+  api.messages = async function (id, after) { load(); this.deliverPending(); return origMessages.call(this, id, after); };
+
+  window.FumbleLocal = api;
+})();

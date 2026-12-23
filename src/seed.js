@@ -1,0 +1,90 @@
+// Seeds demo profiles (illustrated placeholders) so the app can be tried straight away.
+//  - Robin is the demo login (demo@fumble.app / fumble123).
+//  - Maya and Jonah have already liked Robin, so liking them back is an instant match.
+//  - Priya and Sam are already matched with Robin and have chat messages.
+//  - New sign-ups get the same treatment: Maya + Jonah like them, Priya is pre-matched with a hello.
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { hashPassword } = require('./auth');
+const { locate } = require('../public/shared.js');
+const { DEMO_PASSWORD, VIEWER, PROFILES } = require('./seed-data');
+
+const DEMO_DIR = path.join(__dirname, '..', 'public', 'demo');
+const now = () => new Date().toISOString();
+
+async function addPhoto(db, userId, file, position) {
+  const data = fs.readFileSync(path.join(DEMO_DIR, file));
+  await db.run('INSERT INTO photos (id,user_id,position,mime,bytes,data,created_at) VALUES (?,?,?,?,?,?,?)',
+    [crypto.randomUUID(), userId, position, 'image/jpeg', data.length, data, now()]);
+}
+
+async function insertProfile(db, p, email, passwordHash) {
+  const ll = locate(p.city) || [null, null];
+  const r = await db.run(
+    `INSERT INTO users (email,password_hash,is_demo,demo_key,display_name,birthdate,gender,city,lat,lng,bio,prompts,prefs,created_at)
+     VALUES (?,?,1,?,?,?,?,?,?,?,?,?,?,?)`,
+    [email, passwordHash, p.key, p.name, p.birthdate, p.gender, p.city, ll[0], ll[1], p.bio || '',
+     JSON.stringify(p.prompts || {}), JSON.stringify(p.prefs || {}), now()]);
+  await addPhoto(db, r.id, p.key + '.jpg', 0);
+  if (fs.existsSync(path.join(DEMO_DIR, p.key + '-2.jpg'))) await addPhoto(db, r.id, p.key + '-2.jpg', 1);
+  return r.id;
+}
+
+async function like(db, from, to) {
+  await db.run('INSERT OR REPLACE INTO swipes (from_id,to_id,direction,created_at) VALUES (?,?,?,?)', [from, to, 'like', now()]);
+}
+
+async function match(db, a, b) {
+  const [x, y] = a < b ? [a, b] : [b, a];
+  await like(db, a, b); await like(db, b, a);
+  const ex = await db.get('SELECT id FROM matches WHERE user_a = ? AND user_b = ?', [x, y]);
+  if (ex) return ex.id;
+  return (await db.run('INSERT INTO matches (user_a,user_b,created_at) VALUES (?,?,?)', [x, y, now()])).id;
+}
+
+async function seed(db, { force = false } = {}) {
+  const existing = await db.get('SELECT COUNT(*) AS n FROM users WHERE is_demo = 1');
+  if (existing.n > 0 && !force) return { seeded: false };
+  if (force) {
+    const ids = (await db.all('SELECT id FROM users WHERE is_demo = 1')).map(r => r.id);
+    for (const id of ids) {
+      await db.run('DELETE FROM messages WHERE match_id IN (SELECT id FROM matches WHERE user_a = ? OR user_b = ?)', [id, id]);
+      await db.run('DELETE FROM matches WHERE user_a = ? OR user_b = ?', [id, id]);
+      await db.run('DELETE FROM swipes WHERE from_id = ? OR to_id = ?', [id, id]);
+      await db.run('DELETE FROM photos WHERE user_id = ?', [id]);
+      await db.run('DELETE FROM sessions WHERE user_id = ?', [id]);
+      await db.run('DELETE FROM users WHERE id = ?', [id]);
+    }
+  }
+  const hash = await hashPassword(DEMO_PASSWORD);
+  const viewerId = await insertProfile(db, VIEWER, VIEWER.email, hash);
+  for (const p of PROFILES) {
+    const id = await insertProfile(db, p, p.key + '@demo.fumble.app', hash);
+    if (p.likesViewer) await like(db, id, viewerId);
+    if (p.matched) {
+      const mid = await match(db, viewerId, id);
+      for (const [who, body] of p.chat || []) {
+        await db.run('INSERT INTO messages (match_id,sender_id,body,created_at) VALUES (?,?,?,?)', [mid, who === 'me' ? viewerId : id, body, now()]);
+      }
+    }
+  }
+  return { seeded: true, count: PROFILES.length + 1, demoEmail: VIEWER.email, demoPassword: DEMO_PASSWORD };
+}
+
+async function seedIfEmpty(db) { return seed(db); }
+
+// Called after a real sign-up so matching + chat can be tried immediately.
+async function welcomeNewUser(db, userId) {
+  const demos = await db.all("SELECT id, demo_key FROM users WHERE is_demo = 1 AND demo_key IS NOT NULL");
+  const byKey = Object.fromEntries(demos.map(d => [d.demo_key, d.id]));
+  for (const p of PROFILES.filter(p => p.likesViewer)) if (byKey[p.key]) await like(db, byKey[p.key], userId);
+  const priya = PROFILES.find(p => p.key === 'priya');
+  if (priya && byKey.priya) {
+    const mid = await match(db, userId, byKey.priya);
+    await db.run('INSERT INTO messages (match_id,sender_id,body,created_at) VALUES (?,?,?,?)',
+      [mid, byKey.priya, "Hi, I'm Priya! Welcome to the app. Say hello whenever you like.", now()]);
+  }
+}
+
+module.exports = { seed, seedIfEmpty, welcomeNewUser };

@@ -1,0 +1,129 @@
+// Picks the backend and exposes one client to the UI:
+//  - live:  the Node/Express API (same origin when served by Node, or brand.apiBase / ?api=URL)
+//  - local: the in-browser preview backend (static GitHub Pages, no server reachable)
+(function () {
+  const ls = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
+  };
+
+  async function sha256(text) {
+    if (crypto.subtle) {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+      return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+    return null; // insecure context: fall back handled by caller
+  }
+
+  function liveClient(base) {
+    const crossSite = !!base && new URL(base, location.href).origin !== location.origin;
+    const url = p => base + p;
+    async function req(method, path, body, isForm) {
+      const headers = {};
+      const token = ls.get('fumble.token');
+      const gate = ls.get('fumble.gateToken');
+      if (token) headers.Authorization = 'Bearer ' + token;
+      if (gate) headers['X-Site-Gate'] = gate;
+      if (body && !isForm) headers['Content-Type'] = 'application/json';
+      let res;
+      try {
+        res = await fetch(url(path), { method, headers, credentials: 'include', body: body ? (isForm ? body : JSON.stringify(body)) : undefined });
+      } catch (e) { throw Object.assign(new Error('Could not reach the server.'), { status: 0 }); }
+      let data = {};
+      try { data = await res.json(); } catch {}
+      if (!res.ok) {
+        if (data.error === 'site_locked') window.dispatchEvent(new Event('fumble:locked'));
+        throw Object.assign(new Error(data.error === 'site_locked' ? 'The site is locked.' : (data.error || 'Something went wrong.')), { status: res.status });
+      }
+      return data;
+    }
+    const fixPhotos = obj => {
+      // Photo URLs are server-relative; prefix the API base, and add the gate token for cross-site <img>.
+      const gate = ls.get('fumble.gateToken');
+      const walk = o => {
+        if (!o || typeof o !== 'object') return;
+        if (Array.isArray(o)) return o.forEach(walk);
+        if (o.url && typeof o.url === 'string' && o.url.startsWith('/api/photos/')) o.url = base + o.url + (crossSite && gate ? '?g=' + encodeURIComponent(gate) : '');
+        Object.values(o).forEach(walk);
+      };
+      walk(obj); return obj;
+    };
+    const remember = r => { if (r.token && crossSite) ls.set('fumble.token', r.token); return fixPhotos(r); };
+    return {
+      mode: 'live', base, crossSite,
+      async init() {},
+      async gateStatus() {
+        try { const r = await fetch(url('/api/gate'), { credentials: 'include', headers: ls.get('fumble.gateToken') ? { 'X-Site-Gate': ls.get('fumble.gateToken') } : {} }); return (await r.json()).unlocked; }
+        catch { return false; }
+      },
+      async unlock(password) {
+        const r = await req('POST', '/api/gate', { password });
+        if (r.gateToken) ls.set('fumble.gateToken', r.gateToken);
+        return true;
+      },
+      async lock() { ls.set('fumble.gateToken', null); try { await req('POST', '/api/gate/lock'); } catch {} },
+      signup: b => req('POST', '/api/auth/signup', b).then(remember),
+      login: b => req('POST', '/api/auth/login', b).then(remember),
+      logout: () => { ls.set('fumble.token', null); return req('POST', '/api/auth/logout'); },
+      me: () => req('GET', '/api/me').then(fixPhotos).catch(e => { if (e.status === 401) return { user: null }; throw e; }),
+      updateProfile: b => req('PUT', '/api/me/profile', b).then(fixPhotos),
+      getPreferences: () => req('GET', '/api/me/preferences'),
+      updatePreferences: b => req('PUT', '/api/me/preferences', b),
+      uploadPhotos: files => { const fd = new FormData(); [...files].forEach(f => fd.append('photos', f, f.name || 'photo.jpg')); return req('POST', '/api/me/photos', fd, true).then(fixPhotos); },
+      deletePhoto: id => req('DELETE', '/api/me/photos/' + encodeURIComponent(id)).then(fixPhotos),
+      reorderPhotos: ids => req('PUT', '/api/me/photos/order', { ids }).then(fixPhotos),
+      discover: () => req('GET', '/api/discover').then(fixPhotos),
+      swipe: (userId, direction) => req('POST', '/api/swipe', { userId, direction }).then(fixPhotos),
+      resetPasses: () => req('POST', '/api/discover/reset-passes'),
+      matches: () => req('GET', '/api/matches').then(fixPhotos),
+      messages: (id, after = 0) => req('GET', '/api/matches/' + id + '/messages?after=' + after).then(fixPhotos),
+      sendMessage: (id, body) => req('POST', '/api/matches/' + id + '/messages', { body }),
+    };
+  }
+
+  function localClient() {
+    const L = window.FumbleLocal;
+    return Object.assign(Object.create(L), {
+      mode: 'local',
+      async gateStatus() { return ls.get('fumble.gate.local') === '1'; },
+      async unlock(password) {
+        const want = (window.FUMBLE_BRAND && window.FUMBLE_BRAND.gateHash) || '';
+        const got = await sha256(password);
+        const ok = got ? got === want : password === 'intentionality';
+        if (!ok) throw Object.assign(new Error('That password is not right. Try again.'), { status: 401 });
+        ls.set('fumble.gate.local', '1');
+        return true;
+      },
+      async lock() { ls.set('fumble.gate.local', null); },
+    });
+  }
+
+  async function probe(base) {
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 4000);
+      const r = await fetch(base + '/api/health', { signal: ctl.signal, credentials: 'include' });
+      clearTimeout(t);
+      if (!r.ok) return false;
+      const j = await r.json();
+      return !!(j && j.ok);
+    } catch { return false; }
+  }
+
+  async function connect() {
+    const brand = window.FUMBLE_BRAND || {};
+    const params = new URLSearchParams(location.search);
+    if (params.has('api')) ls.set('fumble.apiBase', params.get('api') ? params.get('api').replace(/\/$/, '') : null);
+    const configured = (ls.get('fumble.apiBase') || brand.apiBase || '').replace(/\/$/, '');
+    if (configured && await probe(configured)) return liveClient(configured);
+    const onStaticHost = /\.github\.io$/i.test(location.hostname) || location.protocol === 'file:';
+    if (!onStaticHost && !configured && await probe('')) return liveClient('');
+    if (onStaticHost && !configured) {
+      // Same-origin probe is pointless on Pages, but harmless if someone proxies /api.
+    }
+    const local = localClient();
+    await local.init();
+    return local;
+  }
+
+  window.FumbleConnect = connect;
+})();

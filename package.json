@@ -1,0 +1,25 @@
+{
+  "name": "fumble",
+  "version": "0.1.0",
+  "description": "Fumble: a warm, human dating app for people disillusioned with the big dating apps.",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "seed": "node scripts/seed.js",
+    "test": "node --test test/*.test.js",
+    "test:mobile": "node test/mobile-smoke.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "cookie-parser": "^1.4.7",
+    "express": "^5.3.0",
+    "multer": "^2.5.0",
+    "sql.js": "^1.14.2"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^25.13.0"
+  },
+  "license": "ISC"
+}

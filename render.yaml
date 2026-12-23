@@ -1,0 +1,30 @@
+# Render Blueprint for Fumble.
+# Deploy: Render Dashboard → New → Blueprint → pick this repo.
+# Data lives in a local SQLite file by default. Render's free plan has no persistent disk,
+# so for a lasting deployment set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN (free Turso libSQL
+# database); photos are stored in the database too, so no disk is needed.
+services:
+  - type: web
+    name: fumble
+    runtime: node
+    region: frankfurt          # closest Render region to London
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: NODE_ENV
+        value: production
+      - key: SITE_PASSWORD      # site-access gate password (defaults to the built-in one if unset)
+        sync: false
+      - key: GATE_SECRET        # signs the gate cookie
+        generateValue: true
+      - key: CORS_ORIGINS       # sites allowed to call the API from elsewhere (GitHub Pages preview)
+        value: "https://dedomenici.github.io"
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
