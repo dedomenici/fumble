@@ -25,8 +25,8 @@ const sha = v => crypto.createHash('sha256').update(String(v)).digest();
 const safeEq = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
 // A throwaway hash so login takes the same time whether or not the email exists (no timing-based enumeration).
 const dummyHashPromise = hashPassword(crypto.randomBytes(16).toString('hex'));
-const PROFILE_COLS = new Set(['display_name', 'birthdate', 'gender', 'city', 'lat', 'lng', 'bio', 'prompts', 'has_children', 'relationship_types', 'interests']);
-const PREF_EXTRA_COLS = ['pref_children', 'pref_relationship_types'];
+const PROFILE_COLS = new Set(['display_name', 'birthdate', 'gender', 'city', 'lat', 'lng', 'bio', 'prompts', 'has_children', 'relationship_types', 'interests', 'sexual_orientation']);
+const PREF_EXTRA_COLS = ['pref_children', 'pref_relationship_types', 'pref_orientations'];
 
 function createApp(db, opts = {}) {
   const app = express();
@@ -183,6 +183,7 @@ function createApp(db, opts = {}) {
       id: u.id, displayName: u.display_name, age: S.ageFrom(u.birthdate), gender: u.gender, city: u.city,
       bio: u.bio, prompts: parseJson(u.prompts, {}), lookingFor: S.parsePrefs(u.prefs).lookingFor,
       hasChildren: S.hasChildrenOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types),
+      sexualOrientation: S.orientationOf(u),
       interests: S.parseInterests(u.interests),
       photos: await photosOf(u.id),
     };
@@ -194,6 +195,7 @@ function createApp(db, opts = {}) {
       profileComplete: S.profileComplete(u, photos.length),
       isAdmin: !!u.is_admin,
       prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types),
+      prefOrientations: S.parseOrientations(u.pref_orientations),
     });
   }
 
@@ -295,7 +297,9 @@ function createApp(db, opts = {}) {
     if (v.error) return v;
     const x = S.validateProfileExtras(body);
     if (x.error) return x;
-    const cols = {};
+    const so = S.validateOrientation(body);
+    if (so.error) return so;
+    const cols = Object.assign({}, so.value);
     const rawInterests = body.interests;
     if (rawInterests !== undefined) {
       const it = S.validateInterests(rawInterests);
@@ -311,7 +315,10 @@ function createApp(db, opts = {}) {
     if (v.error) return v;
     const x = S.validatePrefExtras(body);
     if (x.error) return x;
+    const po = S.validatePrefOrientations(body);
+    if (po.error) return po;
     const cols = {};
+    Object.assign(x.value, po.value);
     for (const c of PREF_EXTRA_COLS) if (x.value[c] !== undefined) cols[c] = x.value[c];
     return { prefs: Object.assign(S.parsePrefs(user.prefs), v.value), cols };
   }
@@ -348,13 +355,13 @@ function createApp(db, opts = {}) {
     res.json({ user, prefs: user.prefs });
   }));
 
-  app.get('/api/me/preferences', requireUser(async (req, res) => res.json({ prefs: S.parsePrefs(req.user.prefs), prefChildren: S.prefChildrenOf(req.user), prefRelationshipTypes: S.parseRelTypes(req.user.pref_relationship_types) })));
+  app.get('/api/me/preferences', requireUser(async (req, res) => res.json({ prefs: S.parsePrefs(req.user.prefs), prefChildren: S.prefChildrenOf(req.user), prefRelationshipTypes: S.parseRelTypes(req.user.pref_relationship_types), prefOrientations: S.parseOrientations(req.user.pref_orientations) })));
   app.put('/api/me/preferences', requireUser(async (req, res) => {
     const v = prefsUpdate(req.body || {}, req.user);
     if (v.error) return res.status(400).json({ error: v.error });
     await applyUserUpdate(req.user.id, Object.assign({ prefs: JSON.stringify(v.prefs) }, v.cols));
     const u = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
-    res.json({ prefs: v.prefs, prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types) });
+    res.json({ prefs: v.prefs, prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types), prefOrientations: S.parseOrientations(u.pref_orientations) });
   }));
 
   // ---------- Photos ----------
@@ -876,6 +883,7 @@ function createApp(db, opts = {}) {
       gender: u.gender, location: u.city, city: u.city, bio: u.bio, prompts: parseJson(u.prompts, {}), preferences: S.parsePrefs(u.prefs),
       hasChildren: S.hasChildrenOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types),
       prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types),
+      sexualOrientation: S.orientationOf(u), prefOrientations: S.parseOrientations(u.pref_orientations),
       interests: S.parseInterests(u.interests),
       photos, isAdmin: !!u.is_admin, isDemo: !!u.is_demo,
       invitedByUserId: u.invited_by_user_id || null, invitedByName: inviter ? inviter.display_name : null,

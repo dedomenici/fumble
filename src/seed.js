@@ -42,6 +42,7 @@ async function insertProfile(db, p, email, passwordHash) {
      VALUES (?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [email, passwordHash, p.key, p.name, p.birthdate, p.gender, p.city, ll[0], ll[1], p.bio || '',
      JSON.stringify(p.prompts || {}), JSON.stringify(p.prefs || {}), p.hasChildren || '', JSON.stringify(p.relationshipTypes || []), JSON.stringify(p.interests || []), now()]);
+  if (p.sexualOrientation) await db.run('UPDATE users SET sexual_orientation = ? WHERE id = ?', [p.sexualOrientation, r.id]);
   await addPhoto(db, r.id, p.key + '.jpg', 0, demoCaption(p.key, 0));
   if (fs.existsSync(path.join(DEMO_DIR, p.key + '-2.jpg'))) await addPhoto(db, r.id, p.key + '-2.jpg', 1, demoCaption(p.key, 1));
   return r.id;
@@ -111,6 +112,20 @@ async function refreshDemoInterests(db) {
     const r = await db.run(
       "UPDATE users SET interests = ? WHERE " + DEMO_WHERE + " AND demo_key = ? AND (interests IS NULL OR interests = '' OR interests = '[]')",
       [JSON.stringify(p.interests), p.key]);
+    updated += r.changes || 0;
+  }
+  return updated;
+}
+
+// Demo profiles seeded before sexual orientation existed still have it empty.
+// Fill it in from the seed data, only while still empty, and only for seeded demo accounts.
+async function refreshDemoOrientations(db) {
+  let updated = 0;
+  for (const p of [VIEWER, ...PROFILES]) {
+    if (!p.sexualOrientation) continue;
+    const r = await db.run(
+      "UPDATE users SET sexual_orientation = ? WHERE " + DEMO_WHERE + " AND demo_key = ? AND (sexual_orientation IS NULL OR sexual_orientation = '')",
+      [p.sexualOrientation, p.key]);
     updated += r.changes || 0;
   }
   return updated;
@@ -214,6 +229,7 @@ async function syncDemoRoster(db) {
   }
   await refreshDemoTraits(db);
   await refreshDemoInterests(db);
+  await refreshDemoOrientations(db);
   return { present: true, added, refreshed };
 }
 
@@ -267,4 +283,4 @@ async function syncDemoRosterIfStale(db) {
   return r;
 }
 
-module.exports = { refreshDemoCaptions, replaceSmokeTestCartoons, seed, seedIfEmpty, refreshDemoTraits, refreshDemoInterests, welcomeNewUser, demoStatus, clearDemo, syncDemoRoster, syncDemoRosterIfStale };
+module.exports = { refreshDemoOrientations, refreshDemoCaptions, replaceSmokeTestCartoons, seed, seedIfEmpty, refreshDemoTraits, refreshDemoInterests, welcomeNewUser, demoStatus, clearDemo, syncDemoRoster, syncDemoRosterIfStale };

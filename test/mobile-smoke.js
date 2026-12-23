@@ -85,13 +85,57 @@ async function flow(browser, url, label, shots) {
   await page.waitForSelector('#cropmodal #cropsave');
   await page.click('#cropsave');
   await page.waitForFunction(() => document.querySelectorAll('#photos .ph[data-id]').length === 2);
-  await page.click('#photos .phcell:nth-child(2) [data-move="-1"]');
-  await sleep(400);
-  check('second photo uploaded and reordered', (await page.$$('#photos .ph[data-id]')).length === 2);
+  await sleep(300);
+  const dragArrows = (await page.$$('#photos [data-move], #photos .ctrls')).length;
+  check('photo tiles: old reorder arrow buttons are gone (' + dragArrows + ')', dragArrows === 0 && /Drag photos to reorder/.test(await page.$eval('body', el => el.textContent)));
+  const dragIds0 = await page.$$eval('#photos .ph[data-id]', els => els.map(e => e.dataset.id));
+  const dragTile = async i => (await page.$$('#photos .ph[data-id]'))[i].boundingBox();
+  const a0 = await dragTile(0), a1 = await dragTile(1);
+  // mouse drag: second photo onto the first slot
+  await page.mouse.move(a1.x + a1.width / 2, a1.y + a1.height / 2); await page.mouse.down();
+  await page.mouse.move(a1.x + a1.width / 2 - 12, a1.y + a1.height / 2, { steps: 3 });
+  const dragLifted = await page.evaluate(() => ({ ghost: !!document.querySelector('.dragghost'), dragging: !!document.querySelector('.phcell.dragging') }));
+  await page.mouse.move(a0.x + a0.width / 2, a0.y + a0.height / 2, { steps: 8 });
+  const dragTargetHl = await page.evaluate(() => !!document.querySelector('.phcell.droptarget'));
+  if (shots) await page.screenshot({ path: path.join(OUT, shots + '-drag.png') });
+  await page.mouse.up();
+  await sleep(700);
+  const dragIds1 = await page.$$eval('#photos .ph[data-id]', els => els.map(e => e.dataset.id));
+  check('drag-to-reorder (mouse): lifted tile + target highlight, order swapped (' + dragIds0.join(',') + ' -> ' + dragIds1.join(',') + ')',
+    dragLifted.ghost && dragLifted.dragging && dragTargetHl && dragIds1[0] === dragIds0[1] && dragIds1[1] === dragIds0[0] && !(await page.$('.dragghost')));
+  // touch: press-and-hold, then drag the first photo onto the second slot
+  const dragB0 = await dragTile(0), dragB1 = await dragTile(1);
+  const dragCdp = await page.createCDPSession();
+  const tx = dragB0.x + dragB0.width / 2, ty = dragB0.y + dragB0.height / 2;
+  await dragCdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tx, y: ty }] });
+  await sleep(320);
+  const dragTouchLifted = await page.evaluate(() => !!document.querySelector('.dragghost'));
+  for (let i = 1; i <= 8; i++) { await dragCdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: tx + (dragB1.x + dragB1.width / 2 - tx) * i / 8, y: ty }] }); await sleep(30); }
+  await dragCdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await sleep(700);
+  const dragIds2 = await page.$$eval('#photos .ph[data-id]', els => els.map(e => e.dataset.id));
+  await dragCdp.detach();
+  check('drag-to-reorder (touch hold + drag): order swapped back (' + dragIds2.join(',') + ')', dragTouchLifted && dragIds2[0] === dragIds0[0] && dragIds2[1] === dragIds0[1]);
+  // persisted on the server / local store
+  await page.reload({ waitUntil: 'networkidle0' });
+  await page.waitForSelector('#photos .ph[data-id], .nav');
+  if (!(await page.$('#photos .ph[data-id]'))) { await page.click('.nav button[data-view=profile]'); await page.waitForSelector('#photos .ph[data-id]'); }
+  const dragIds3 = await page.$$eval('#photos .ph[data-id]', els => els.map(e => e.dataset.id));
+  check('drag-to-reorder: order persisted after reload (' + dragIds3.join(',') + ')', dragIds3.join(',') === dragIds0.join(','));
 
   // Profile
   await page.$eval('#pdob', el => { el.value = '1994-06-15'; el.dispatchEvent(new Event('change')); });
-  await page.click('[data-chips=gender] .chip[data-val=woman]');
+  const selects = await page.evaluate(() => ({
+    g: !!document.querySelector('select#pgender'), o: !!document.querySelector('select#porientation'),
+    gChips: document.querySelectorAll('[data-chips=gender]').length,
+    gTag: (document.querySelector('#pgender') || {}).tagName, oTag: (document.querySelector('#porientation') || {}).tagName,
+    gOpts: [...document.querySelectorAll('#pgender option')].map(o => o.textContent), oOpts: [...document.querySelectorAll('#porientation option')].map(o => o.textContent),
+  }));
+  check('profile setup: Gender and Sexual orientation are <select> drop-downs (' + selects.gTag + ', ' + selects.oTag + '), no gender chips', selects.g && selects.o && selects.gChips === 0);
+  check('gender drop-down has Spectragender, not Spectrasexual (' + selects.gOpts.length + ' options)', selects.gOpts.includes('Spectragender') && !selects.gOpts.includes('Spectrasexual'));
+  check('sexual orientation drop-down includes Spectrasexual (' + selects.oOpts.filter(Boolean).join(', ') + ')', selects.oOpts.includes('Spectrasexual') && selects.oOpts.includes('Bisexual'));
+  await page.select('#pgender', 'woman');
+  await page.select('#porientation', 'bisexual');
   await page.type('#pcity', 'London');
   await page.type('#pbio', 'Testing the app. I like long walks and honest bios.');
   await page.type('#pp_done', 'Being treated like a product.');
@@ -111,6 +155,10 @@ async function flow(browser, url, label, shots) {
   await page.click('#profileform button[type=submit]');
   await page.waitForSelector('#prefsform');
   check('profile saved, preferences next', true);
+  const lf = await page.evaluate(() => ({ labels: [...document.querySelectorAll('#prefsform .lookingfor label')].map(l => l.textContent), orient: [...document.querySelectorAll('[data-chips=preforient] .chip')].map(c => c.textContent), genders: [...document.querySelectorAll('[data-chips=interested] .chip')].map(c => c.textContent) }));
+  check('Looking for: includes Sexual orientations chips (' + lf.labels.join(' / ') + ')', lf.labels.includes('Sexual orientations') && lf.orient.includes('Spectrasexual') && lf.genders.includes('Spectragender'));
+  await page.click('[data-chips=preforient] .chip[data-val=bisexual]');
+  await page.click('[data-chips=preforient] .chip[data-val=bisexual]'); // back to Everyone
   await page.click('#prefsform button[type=submit]');
   await page.waitForSelector('.deck .card.top, .empty');
   const first = await page.$eval('.card.top .name', el => el.textContent).catch(() => '');
@@ -134,6 +182,30 @@ async function flow(browser, url, label, shots) {
   check('chat: message sent and shown', true);
   await sleep(3200);
   if (shots) await page.screenshot({ path: path.join(OUT, shots + '-chat.png') });
+  // Sticky chat header: add filler messages so the page scrolls, then scroll down.
+  const sticky = await page.evaluate(async () => {
+    const msgs = document.getElementById('msgs');
+    for (let i = 0; i < 40; i++) { const d = document.createElement('div'); d.className = 'msg ' + (i % 2 ? 'mine' : 'them'); d.textContent = 'Filler message ' + i + ' to make the chat scroll.'; msgs.appendChild(d); }
+    window.scrollTo(0, 0);
+    const head = document.querySelector('.chat-head');
+    window.scrollTo(0, 600);
+    await new Promise(r => setTimeout(r, 150));
+    const r = head.getBoundingClientRect();
+    const cs = getComputedStyle(head);
+    const mid = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    document.getElementById('chatmenu').click();
+    const menu = document.getElementById('chatmenuopts');
+    const mr = menu.getBoundingClientRect();
+    const menuTop = document.elementFromPoint(mr.left + mr.width / 2, mr.top + 12);
+    const menuOpen = !menu.hidden && !!menuTop && menu.contains(menuTop);
+    document.getElementById('chatmenu').click();
+    return { scrolled: window.scrollY, top: r.top, pos: cs.position, bg: cs.backgroundColor, z: cs.zIndex, covers: !!mid && head.contains(mid), menuOpen };
+  });
+  if (shots) await page.screenshot({ path: path.join(OUT, shots + '-chat-sticky.png') });
+  check('chat header stays pinned at the top when scrolling (scrolled ' + Math.round(sticky.scrolled) + 'px, head top ' + sticky.top.toFixed(1) + ', ' + sticky.pos + ', z ' + sticky.z + ')',
+    sticky.scrolled > 100 && sticky.pos === 'sticky' && Math.abs(sticky.top) < 2 && sticky.covers);
+  check('chat header has a solid/frosted background (' + sticky.bg + ') and the menu opens on top', !/rgba[(]0, 0, 0, 0[)]/.test(sticky.bg) && sticky.menuOpen);
+  await page.evaluate(() => { window.scrollTo(0, 0); });
 
   // Pass button, matches list, persistence after reload
   await page.click('#backmatches');
@@ -287,6 +359,15 @@ async function flow(browser, url, label, shots) {
   await sleep(900);
   const rs5 = await reelState('#profilepreview');
   check('preview: tapping the first indicator segment scrolls back to photo 1 (' + (rs5.idx + 1) + ')', rs5.idx === 0 && rs5.on === 0);
+  // Auto-scroll runs one full pass, returns to photo 1 and stops (no looping)
+  await page.click('#previewclose'); await sleep(200);
+  await page.click('#viewprofile');
+  await page.waitForSelector('#profilepreview .photoreel');
+  const passSeq = [];
+  for (let k = 0; k < 16; k++) { const st = await reelState('#profilepreview'); passSeq.push(st.idx + ':' + st.auto); await sleep(500); }
+  const passIdx = passSeq.map(x => Number(x.split(':')[0]));
+  const lastAuto = passSeq[passSeq.length - 1].split(':')[1];
+  check('preview: auto-scroll does one full pass then returns to photo 1 and stops (' + passSeq.join(' ') + ')', passIdx.includes(1) && passIdx[passIdx.length - 1] === 0 && lastAuto === 'done' && passIdx.lastIndexOf(1) < passIdx.length - 1);
   await page.click('#previewclose'); await sleep(200);
 
   // Discover: find a multi-photo card and check vertical scrolling does not swipe the card

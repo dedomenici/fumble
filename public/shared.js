@@ -78,6 +78,8 @@
       out.birthdate = bd;
     }
     if (b.gender !== undefined) {
+      // Older clients may still send the former gender id "spectrasexual" (now "spectragender").
+      if (b.gender === 'spectrasexual') b = Object.assign({}, b, { gender: 'spectragender' });
       if (b.gender && !ids(O.genders).includes(b.gender)) return fail('Please pick a gender from the list.');
       out.gender = b.gender || null;
     }
@@ -150,6 +152,36 @@
     return { value: out };
   }
 
+  // ---------- Sexual orientation ----------
+  const orientIds = () => ids(O.sexualOrientations || []);
+  // Stored orientation -> known id or '' (unset).
+  const orientationOf = u => (u && orientIds().includes(u.sexual_orientation) ? u.sexual_orientation : '');
+  // Stored JSON text (or an array) -> clean, de-duplicated list of known orientation ids.
+  function parseOrientations(raw) {
+    let a = raw;
+    if (typeof raw === 'string') { try { a = JSON.parse(raw || '[]'); } catch { a = []; } }
+    if (!Array.isArray(a)) return [];
+    return [...new Set(a.filter(x => orientIds().includes(x)))];
+  }
+  // Profile field: sexualOrientation (camelCase or snake_case). '' / null clears it.
+  function validateOrientation(b) {
+    const v0 = b.sexualOrientation !== undefined ? b.sexualOrientation : b.sexual_orientation;
+    if (v0 === undefined) return { value: {} };
+    const v = v0 == null ? '' : v0;
+    if (typeof v !== 'string' || (v !== '' && !orientIds().includes(v))) return fail('Please pick a sexual orientation from the list.');
+    return { value: { sexual_orientation: v } };
+  }
+  // Preference field: prefOrientations (camelCase or snake_case). Empty = everyone.
+  function validatePrefOrientations(b) {
+    let v = b.prefOrientations !== undefined ? b.prefOrientations : b.pref_orientations;
+    if (v === undefined) return { value: {} };
+    if (v == null) v = [];
+    if (typeof v === 'string') { try { v = JSON.parse(v); } catch { v = [v]; } }
+    if (!Array.isArray(v)) return fail('Please choose sexual orientations from the list.');
+    if (v.some(x => typeof x !== 'string' || !orientIds().includes(x))) return fail('Please choose sexual orientations from the list.');
+    return { value: { pref_orientations: JSON.stringify([...new Set(v)]) } };
+  }
+
   // Children + relationship-type Discover filters set by the viewer (one-way: the viewer's own choices).
   //  - pref_children 'no'  -> hide people who have children
   //  - pref_children 'yes' -> only people who have children
@@ -164,6 +196,9 @@
       const theirs = parseRelTypes(c && c.relationship_types);
       if (!want.some(x => theirs.includes(x))) return false;
     }
+    // pref_orientations non-empty -> candidate's sexual orientation must be one of them
+    const wantO = parseOrientations(v && v.pref_orientations);
+    if (wantO.length && !wantO.includes(orientationOf(c))) return false;
     return true;
   }
 
@@ -278,7 +313,8 @@
     if (b.interestedIn !== undefined) {
       const arr = Array.isArray(b.interestedIn) ? b.interestedIn : [b.interestedIn];
       const allowed = new Set([...ids(O.interestedIn), ...ids(O.genderPrefs || []), ...ids(O.genders)]);
-      const given = arr.filter(x => x !== '' && x != null);
+      // Older clients may still send the former gender id "spectrasexual" (now "spectragender").
+      const given = arr.filter(x => x !== '' && x != null).map(x => (x === 'spectrasexual' ? 'spectragender' : x));
       const clean = [...new Set(given.filter(x => typeof x === 'string' && allowed.has(x)))];
       // Nothing selected (or Everyone) = open to everyone.
       if (given.length && !clean.length) return fail('Pick who you are interested in.');
@@ -341,5 +377,5 @@
     return { value: t };
   }
 
-  return { cleanPhotoCaption, PHOTO_CAPTION_MAX, ageFrom, locate, distanceKm, validateSignup, validateProfile, validatePrefs, parsePrefs, compatible, profileComplete, promptEntries, validatePrompts, MANDATORY_PROMPT, parseRelTypes, hasChildrenOf, prefChildrenOf, validateProfileExtras, validatePrefExtras, matchesExtras, cleanInterest, interestKey, parseInterests, validateInterests, hasInterest };
+  return { cleanPhotoCaption, PHOTO_CAPTION_MAX, ageFrom, locate, distanceKm, validateSignup, validateProfile, validatePrefs, parsePrefs, compatible, profileComplete, promptEntries, validatePrompts, MANDATORY_PROMPT, parseRelTypes, orientationOf, parseOrientations, validateOrientation, validatePrefOrientations, hasChildrenOf, prefChildrenOf, validateProfileExtras, validatePrefExtras, matchesExtras, cleanInterest, interestKey, parseInterests, validateInterests, hasInterest };
 });

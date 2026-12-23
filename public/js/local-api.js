@@ -68,6 +68,13 @@
       // Demo profiles saved before interests existed get their seed interests (only while empty). Real accounts are never touched.
       if (u.interests == null) u.interests = [];
       if (t && isDemoAccount(u) && !(u.interests || []).length && (t.interests || []).length) u.interests = t.interests.slice();
+      // The former gender id "spectrasexual" is now "spectragender" (same migration as the server).
+      if (u.gender === 'spectrasexual') u.gender = 'spectragender';
+      if (u.prefs && Array.isArray(u.prefs.interestedIn) && u.prefs.interestedIn.includes('spectrasexual')) u.prefs.interestedIn = [...new Set(u.prefs.interestedIn.map(x => (x === 'spectrasexual' ? 'spectragender' : x)))];
+      // Sexual orientation: demo profiles saved before it existed get their seed orientation (only while empty).
+      if (u.sexual_orientation == null) u.sexual_orientation = '';
+      if (u.pref_orientations == null) u.pref_orientations = [];
+      if (t && isDemoAccount(u) && !u.sexual_orientation && t.sexualOrientation) u.sexual_orientation = t.sexualOrientation;
     }
     for (const u of db.users) { if (u.invite_quota == null) u.invite_quota = 5; if (u.is_admin == null) u.is_admin = 0; if (u.invited_by_user_id == null) u.invited_by_user_id = null; }
   }
@@ -108,7 +115,7 @@
       id, email, password_hash: pwHash, is_demo: isDemo ? 1 : 0, demo_key: p.key || null,
       display_name: p.name || '', birthdate: p.birthdate || null, gender: p.gender || null, city: p.city || '',
       lat: ll ? ll[0] : null, lng: ll ? ll[1] : null, bio: p.bio || '',       prompts: p.prompts || {}, prefs: p.prefs || {}, invite_quota: 5, is_admin: 0, invited_by_user_id: null,
-      has_children: p.hasChildren || '', relationship_types: (p.relationshipTypes || []).slice(), pref_children: 'any', pref_relationship_types: [], interests: (p.interests || []).slice(),
+      has_children: p.hasChildren || '', relationship_types: (p.relationshipTypes || []).slice(), pref_children: 'any', pref_relationship_types: [], interests: (p.interests || []).slice(), sexual_orientation: p.sexualOrientation || '', pref_orientations: [],
       photos: p.key ? demoPhotos(p.key, p.photos || 1) : [], created_at: now(),
     };
   }
@@ -206,11 +213,11 @@
   async function publicProfile(u) {
     return { id: u.id, displayName: u.display_name, age: S.ageFrom(u.birthdate), gender: u.gender, city: u.city, bio: u.bio,
       prompts: clone(u.prompts || {}), lookingFor: S.parsePrefs(u.prefs).lookingFor,
-      hasChildren: S.hasChildrenOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types), interests: S.parseInterests(u.interests), photos: await photosOf(u) };
+      hasChildren: S.hasChildrenOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types), sexualOrientation: S.orientationOf(u), interests: S.parseInterests(u.interests), photos: await photosOf(u) };
   }
   async function meProfile(u) {
     return Object.assign(await publicProfile(u), { email: u.email, birthdate: u.birthdate, prefs: S.parsePrefs(u.prefs), profileComplete: S.profileComplete(u, u.photos.length), isAdmin: !!u.is_admin,
-      prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types) });
+      prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types), prefOrientations: S.parseOrientations(u.pref_orientations) });
   }
   const prefsRow = u => Object.assign({}, u, { prefs: JSON.stringify(u.prefs || {}) });
 
@@ -287,10 +294,13 @@
       }
       if (val.prompts !== undefined) val.prompts = JSON.parse(val.prompts);
       if (val.relationship_types !== undefined) val.relationship_types = JSON.parse(val.relationship_types);
+      const so = S.validateOrientation(body);
+      if (so.error) throw err(400, so.error);
+      Object.assign(val, so.value);
       Object.assign(u, val); save();
       return { user: await meProfile(u) };
     },
-    async getPreferences() { const u = me(); return { prefs: S.parsePrefs(u.prefs), prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types) }; },
+    async getPreferences() { const u = me(); return { prefs: S.parsePrefs(u.prefs), prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types), prefOrientations: S.parseOrientations(u.pref_orientations) }; },
     async updatePreferences(body) {
       const u = me();
       const v = S.validatePrefs(body);
@@ -300,8 +310,11 @@
       u.prefs = Object.assign(S.parsePrefs(u.prefs), v.value);
       if (x.value.pref_children !== undefined) u.pref_children = x.value.pref_children;
       if (x.value.pref_relationship_types !== undefined) u.pref_relationship_types = JSON.parse(x.value.pref_relationship_types);
+      const po = S.validatePrefOrientations(body);
+      if (po.error) throw err(400, po.error);
+      if (po.value.pref_orientations !== undefined) u.pref_orientations = JSON.parse(po.value.pref_orientations);
       save();
-      return { prefs: u.prefs, prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types) };
+      return { prefs: u.prefs, prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types), prefOrientations: S.parseOrientations(u.pref_orientations) };
     },
 
     async uploadPhotos(files, caption) {

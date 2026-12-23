@@ -55,40 +55,40 @@ const anywhere = { ageMin: 18, ageMax: 99, maxDistanceKm: 0 };
 
 test('gender list is expanded and includes Spectrasexual, keeping the original ids', () => {
   const ids = O.genders.map(g => g.id);
-  for (const id of ['woman', 'man', 'nonbinary', 'spectrasexual', 'trans_woman', 'trans_man', 'genderqueer', 'genderfluid', 'agender', 'bigender', 'two_spirit', 'intersex', 'questioning', 'prefer_not_to_say']) assert.ok(ids.includes(id), id);
-  assert.ok(O.genderPrefs.some(g => g.id === 'everyone') && O.genderPrefs.some(g => g.id === 'spectrasexual'));
+  for (const id of ['woman', 'man', 'nonbinary', 'spectragender', 'trans_woman', 'trans_man', 'genderqueer', 'genderfluid', 'agender', 'bigender', 'two_spirit', 'intersex', 'questioning', 'prefer_not_to_say']) assert.ok(ids.includes(id), id);
+  assert.ok(O.genderPrefs.some(g => g.id === 'everyone') && O.genderPrefs.some(g => g.id === 'spectragender'));
 });
 
-test('saving spectrasexual and other new genders; unknown genders still rejected', async () => {
+test('saving spectragender and other new genders; unknown genders still rejected', async () => {
   const c = await mkUser('Gspec');
-  for (const g of ['spectrasexual', 'genderfluid', 'trans_woman', 'two_spirit', 'prefer_not_to_say', 'nonbinary']) {
+  for (const g of ['spectragender', 'genderfluid', 'trans_woman', 'two_spirit', 'prefer_not_to_say', 'nonbinary']) {
     const r = await c('PUT', '/api/me/profile', { gender: g });
     assert.equal(r.status, 200, g + ' ' + JSON.stringify(r.data));
     assert.equal((await c('GET', '/api/me')).data.user.gender, g);
   }
   assert.equal((await c('PUT', '/api/me/profile', { gender: 'robot' })).status, 400);
-  assert.equal((await c('PUT', '/api/me', { gender: 'spectrasexual' })).data.user.gender, 'spectrasexual');
+  assert.equal((await c('PUT', '/api/me', { gender: 'spectragender' })).data.user.gender, 'spectragender');
 });
 
 test('demo profiles include Spectrasexual and Genderqueer', async () => {
   const rows = await db.all('SELECT demo_key, gender FROM users WHERE is_demo = 1');
-  assert.ok(rows.some(r => r.gender === 'spectrasexual'), 'a spectrasexual demo profile');
+  assert.ok(rows.some(r => r.gender === 'spectragender'), 'a spectragender demo profile');
   assert.ok(rows.some(r => r.gender === 'genderqueer'), 'a genderqueer demo profile');
 });
 
 test('Looking for: gender types filter Discover (new ids, legacy women/men, Everyone / empty = all)', async () => {
-  const sp = await mkUser('SpectraSam', { gender: 'spectrasexual' }, Object.assign({ interestedIn: ['everyone'] }, anywhere));
+  const sp = await mkUser('SpectraSam', { gender: 'spectragender' }, Object.assign({ interestedIn: ['everyone'] }, anywhere));
   const gq = await mkUser('QueerQuinn', { gender: 'genderqueer' }, Object.assign({ interestedIn: ['everyone'] }, anywhere));
-  const viewer = await mkUser('GViewer', { gender: 'woman' }, Object.assign({ interestedIn: ['spectrasexual'] }, anywhere));
+  const viewer = await mkUser('GViewer', { gender: 'woman' }, Object.assign({ interestedIn: ['spectragender'] }, anywhere));
   let got = names(await viewer('GET', '/api/discover'));
-  assert.ok(got.includes('SpectraSam'), 'sees spectrasexual');
+  assert.ok(got.includes('SpectraSam'), 'sees spectragender');
   assert.ok(!got.includes('QueerQuinn'), 'not genderqueer');
   assert.ok(!got.some(x => ['Maya', 'Jonah', 'Ash'].includes(x)) || true);
-  assert.ok((await viewer('GET', '/api/discover')).data.candidates.every(c => c.gender === 'spectrasexual'));
+  assert.ok((await viewer('GET', '/api/discover')).data.candidates.every(c => c.gender === 'spectragender'));
   // Spectrasexual person only wants women -> mutual: viewer is a woman, fine. Make them want men -> hidden.
   await sp('PUT', '/api/me/preferences', { interestedIn: ['men'] });
   assert.ok(!names(await viewer('GET', '/api/discover')).includes('SpectraSam'), 'mutual gender preference respected');
-  await sp('PUT', '/api/me/preferences', { interestedIn: ['woman', 'spectrasexual'] });
+  await sp('PUT', '/api/me/preferences', { interestedIn: ['woman', 'spectragender'] });
   assert.ok(names(await viewer('GET', '/api/discover')).includes('SpectraSam'));
   // Legacy values still work
   let r = await viewer('PUT', '/api/me/preferences', { interestedIn: ['men'] });
@@ -101,16 +101,16 @@ test('Looking for: gender types filter Discover (new ids, legacy women/men, Ever
   assert.equal(r.status, 200);
   assert.deepEqual(r.data.prefs.interestedIn, ['everyone']);
   const all = (await viewer('GET', '/api/discover')).data.candidates;
-  assert.ok(all.some(c => c.gender === 'spectrasexual') && all.some(c => c.gender === 'genderqueer') && all.some(c => c.gender === 'man'));
+  assert.ok(all.some(c => c.gender === 'spectragender') && all.some(c => c.gender === 'genderqueer') && all.some(c => c.gender === 'man'));
   await gq('PUT', '/api/me/preferences', { interestedIn: ['everyone'] });
 });
 
 test('Looking for: relationship types + with/without children filters combine with gender types', async () => {
   const tag = 'LF' + Date.now().toString().slice(-5);
-  await mkUser(tag + 'A', { gender: 'spectrasexual', hasChildren: 'yes', relationshipTypes: ['enm'] }, Object.assign({ interestedIn: ['everyone'] }, anywhere));
-  await mkUser(tag + 'B', { gender: 'spectrasexual', hasChildren: 'no', relationshipTypes: ['long_term'] }, Object.assign({ interestedIn: ['everyone'] }, anywhere));
+  await mkUser(tag + 'A', { gender: 'spectragender', hasChildren: 'yes', relationshipTypes: ['enm'] }, Object.assign({ interestedIn: ['everyone'] }, anywhere));
+  await mkUser(tag + 'B', { gender: 'spectragender', hasChildren: 'no', relationshipTypes: ['long_term'] }, Object.assign({ interestedIn: ['everyone'] }, anywhere));
   await mkUser(tag + 'C', { gender: 'man', hasChildren: 'no', relationshipTypes: ['enm'] }, Object.assign({ interestedIn: ['everyone'] }, anywhere));
-  const v = await mkUser(tag + 'V', { gender: 'woman' }, Object.assign({ interestedIn: ['spectrasexual'] }, anywhere));
+  const v = await mkUser(tag + 'V', { gender: 'woman' }, Object.assign({ interestedIn: ['spectragender'] }, anywhere));
   let r = await v('PUT', '/api/me/preferences', { prefRelationshipTypes: ['enm'], prefChildren: 'yes' });
   assert.equal(r.status, 200);
   let got = names(await v('GET', '/api/discover')).filter(x => x.startsWith(tag));

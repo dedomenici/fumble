@@ -25,6 +25,12 @@
   // Prompt answers in display order: the mandatory prompt 1 first, then prompts 2 & 3 as arranged.
   const promptEntries = prompts => SH.promptEntries(prompts || {});
   const genderLabel = id => ((O.genders || []).find(g => g.id === id) || { label: id }).label;
+  const orientationLabel = id => ((O.sexualOrientations || []).find(g => g.id === id) || { label: id }).label;
+  // Clean click-down <select> for a single choice (Profile setup: gender, sexual orientation).
+  function selectHtml(id, label, options, value, placeholder) {
+    return '<select id="' + id + '" aria-label="' + esc(label) + '"><option value="">' + esc(placeholder) + '</option>' +
+      options.map(o => '<option value="' + esc(o.id) + '"' + (o.id === value ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') + '</select>';
+  }
   // Saved "interested in" values (incl. legacy women / men) -> chips in the "Looking for: gender types" picker.
   function genderPrefSelection(list) {
     const legacy = { women: 'woman', men: 'man' };
@@ -223,13 +229,21 @@
       (behind || preview ? '' : '<button class="reportflag" type="button" data-report="' + c.id + '" aria-label="Report ' + esc(c.displayName) + '" title="Report"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg><span>Report</span></button>') +
       '<div class="stamp-like" aria-hidden="true">Hello</div><div class="stamp-pass" aria-hidden="true">Pass</div></div>' +
       '<div class="info"><div class="name">' + esc(c.displayName) + (c.age ? ' <small>' + c.age + '</small>' : '') + '</div>' +
-      '<div class="meta">' + esc(c.city || '') + dist + '</div>' + lf + traitBadgesHtml(c) + (c.bio ? '<p class="bio">' + esc(c.bio) + '</p>' : '') + prompts + interestsHtml(c) + '</div></article>';
+      '<div class="meta">' + esc(c.city || '') + dist + '</div>' + identityHtml(c) + lf + traitBadgesHtml(c) + (c.bio ? '<p class="bio">' + esc(c.bio) + '</p>' : '') + prompts + interestsHtml(c) + '</div></article>';
+  }
+
+  // Gender and sexual orientation as a quiet text line in the card header (no bubbles).
+  function identityHtml(c) {
+    const bits = [];
+    if (c.gender) bits.push(genderLabel(c.gender));
+    if (c.sexualOrientation) bits.push(orientationLabel(c.sexualOrientation));
+    return bits.length ? '<div class="meta identity">' + esc(bits.join(' · ')) + '</div>' : '';
   }
 
   // ---------- vertical photo reel (Discover cards, View profile preview, interest profile cards) ----------
   // Photos scroll vertically inside the 3:4 frame (scroll-snap), so browsing photos never swipes the card.
-  // Multi-photo reels gently auto-scroll upwards, pausing ~1.4 s on each photo, until the viewer taps,
-  // scrolls, or picks a photo from the vertical indicator.
+  // Multi-photo reels gently auto-scroll upwards, pausing ~1.4 s on each photo, for ONE full pass through
+  // all photos, then return to the first photo and stop. Any tap, swipe or scroll stops it immediately.
   const photoReels = new Set();
   const REEL_PAUSE_MS = 1400;
   function stopAllPhotoReels() { [...photoReels].forEach(r => r.stop(false)); photoReels.clear(); }
@@ -270,8 +284,12 @@
       timer = setTimeout(() => {
         if (stopped || !alive()) { ctl.stop(false); photoReels.delete(ctl); return; }
         const i = idxNow();
-        goTo(i + 1 < n ? i + 1 : 0);
-        schedule();
+        if (i + 1 < n) { goTo(i + 1); schedule(); return; }
+        // One full pass done: return to the main (first) photo and stop, without looping again.
+        goTo(0);
+        ctl.stop(false);
+        reel.dataset.autoscroll = 'done';
+        photoReels.delete(ctl);
       }, REEL_PAUSE_MS + (idxNow() + 1 < n ? 0 : 0));
     };
     paint();
@@ -1055,12 +1073,13 @@ $('#previewclose', o).focus();
       '<h2 class="section-title">' + (onboarding ? 'Make yourself at home' : 'Your profile') + '</h2>' +
       (onboarding ? '<p class="hint">Add a photo and a few details, then set your preferences.</p>' : '') +
       '<div class="profilerow"><button type="button" class="btn small viewprofile" id="viewprofile"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg> View profile</button><span class="hint">See your card as others see it.</span></div>' +
-      '<h3 style="margin-top:14px">Photos</h3><p class="hint">Up to 5. The first one is your main photo. Use ‹ › to reorder, or Crop to re-frame. Add a comment under any photo and it shows on that photo.</p><div class="photos" id="photos"></div>' +
+      '<h3 style="margin-top:14px">Photos</h3><p class="hint">Up to 5. The first one is your main photo. Drag photos to reorder, or use Crop to re-frame. Add a comment under any photo and it shows on that photo.</p><div class="photos" id="photos"></div>' +
       '<input type="file" id="photofile" accept="image/*" hidden>' +
       '<form id="profileform" novalidate>' +
       '<label for="pname">Display name</label><input id="pname" type="text" maxlength="40" value="' + esc(me.displayName) + '">' +
       '<label for="pdob">Date of birth</label><input id="pdob" type="date" value="' + esc(me.birthdate || '') + '">' +
-      '<label>I am</label>' + chipsHtml('gender', O.genders, me.gender ? [me.gender] : [], false) +
+      '<label for="pgender">I am</label>' + selectHtml('pgender', 'Gender', O.genders, me.gender || '', 'Choose your gender') +
+      '<label for="porientation">Sexual orientation</label>' + selectHtml('porientation', 'Sexual orientation', O.sexualOrientations || [], me.sexualOrientation || '', 'Choose your sexual orientation (optional)') +
       '<label for="pcity">City</label><input id="pcity" type="text" maxlength="60" value="' + esc(me.city || '') + '" placeholder="e.g. London">' +
       '<label>Children</label>' + chipsHtml('children', O.childrenStatus, [me.hasChildren || ''], false) +
       '<label>Relationship types I’m open to</label>' + chipsHtml('reltypes', O.relationshipTypes, me.relationshipTypes || [], true) + '<div class="hint">Pick any that fit, including ethical non-monogamy. Shown on your card.</div>' +
@@ -1102,7 +1121,7 @@ $('#previewclose', o).focus();
       const prompts = collectPrompts();
       if (!prompts[MANDATORY_PROMPT].trim()) { renderProfile('Please answer prompt 1, “' + promptLabel(MANDATORY_PROMPT) + '”. It’s required.'); const t = $('#pp_' + MANDATORY_PROMPT); if (t) t.focus(); return; }
       try {
-        const r = await api.updateProfile({ displayName: $('#pname').value, birthdate: $('#pdob').value || undefined, gender: chipValues('gender')[0] || '', city: $('#pcity').value, bio: $('#pbio').value, prompts, hasChildren: chipValues('children')[0] || '', relationshipTypes: chipValues('reltypes'), interests: interestDraft.slice() });
+        const r = await api.updateProfile({ displayName: $('#pname').value, birthdate: $('#pdob').value || undefined, gender: $('#pgender').value || '', sexualOrientation: $('#porientation').value || '', city: $('#pcity').value, bio: $('#pbio').value, prompts, hasChildren: chipValues('children')[0] || '', relationshipTypes: chipValues('reltypes'), interests: interestDraft.slice() });
         me = r.user; toast('Profile saved.');
         if (onboarding) go('prefs'); else renderProfile();
       } catch (err) { renderProfile(err.message); }
@@ -1115,10 +1134,10 @@ $('#previewclose', o).focus();
   function drawPhotos() {
     const box = $('#photos'); if (!box) return;
     const ps = me.photos || [];
-    box.innerHTML = ps.map((p, i) => '<div class="phcell"><div class="ph" data-id="' + esc(p.id) + '"><img src="' + esc(p.url) + '" alt="Your photo ' + (i + 1) + '">' + (i === 0 ? '<span class="first">Main</span>' : '') +
+    box.innerHTML = ps.map((p, i) => '<div class="phcell"><div class="ph' + (ps.length > 1 ? ' reorderable' : '') + '" data-id="' + esc(p.id) + '"' + (ps.length > 1 ? ' tabindex="0" aria-roledescription="Draggable photo. Drag to reorder, or use the arrow keys."' : '') + '><img src="' + esc(p.url) + '" alt="Your photo ' + (i + 1) + '">' + (i === 0 ? '<span class="first">Main</span>' : '') +
       '<button class="del" data-del="' + esc(p.id) + '" aria-label="Delete photo ' + (i + 1) + '">✕</button>' +
       '<button type="button" class="cropbtn" data-crop="' + esc(p.id) + '" aria-label="Crop photo ' + (i + 1) + '">Crop</button>' +
-      '<div class="ctrls"><button data-move="-1" aria-label="Move photo ' + (i + 1) + ' earlier" ' + (i === 0 ? 'disabled' : '') + '>‹</button><button data-move="1" aria-label="Move photo ' + (i + 1) + ' later" ' + (i === ps.length - 1 ? 'disabled' : '') + '>›</button></div></div>' +
+      '</div>' +
       '<div class="phcap"><input type="text" class="phcapinput" maxlength="140" data-cap="' + esc(p.id) + '" value="' + esc(p.caption || '') + '" placeholder="Add comment" aria-label="Comment for photo ' + (i + 1) + '" enterkeyhint="done" autocomplete="off"><button type="button" class="phcapsave" data-capsave="' + esc(p.id) + '" aria-label="Save comment for photo ' + (i + 1) + '" hidden>Save</button></div></div>').join('') +
       (ps.length < 5 ? '<button class="ph add" id="addphoto" aria-label="Add photos">+</button>' : '');
     // Photo comments: save on Enter / Save / leaving the field, only when changed.
@@ -1164,15 +1183,116 @@ $('#previewclose', o).focus();
       drawPhotos();
     });
     $$('[data-del]', box).forEach(b => b.onclick = async () => { try { me.photos = (await api.deletePhoto(b.dataset.del)).photos; toast('Photo deleted.'); } catch (e) { toast(e.message); } drawPhotos(); });
-    $$('[data-move]', box).forEach(b => b.onclick = async () => {
-      const id = b.closest('.ph').dataset.id; const ids = me.photos.map(p => p.id);
-      const i = ids.indexOf(id), j = i + Number(b.dataset.move);
-      if (j < 0 || j >= ids.length) return;
-      [ids[i], ids[j]] = [ids[j], ids[i]];
-      try { me.photos = (await api.reorderPhotos(ids)).photos; } catch (e) { toast(e.message); }
-      drawPhotos();
+    bindPhotoDrag(box);
+  }
+  // ---------- drag to rearrange profile photos (Pointer Events: touch, pen and mouse) ----------
+  // Press and drag a photo tile onto another slot. On touch, a short hold (~180 ms) starts the drag so
+  // a quick swipe still scrolls the page; mouse drags start after a few pixels of movement.
+  // Crop, delete and the comment input are left alone. Arrow keys move a focused tile for keyboard users.
+  const DRAG_HOLD_MS = 180, DRAG_SLOP = 8;
+  async function savePhotoOrder(ids, before) {
+    me.photos = ids.map(id => before.find(p => String(p.id) === String(id)));
+    drawPhotos();
+    try { me.photos = (await api.reorderPhotos(ids)).photos; toast('Photo order saved.'); }
+    catch (e) { me.photos = before; toast(e.message || 'Could not save the new photo order.'); }
+    drawPhotos();
+  }
+  function bindPhotoDrag(box) {
+    const cells = () => $$('.phcell', box).filter(c => c.querySelector('.ph[data-id]'));
+    const order = () => cells().map(c => c.querySelector('.ph[data-id]').dataset.id);
+    $$('.ph.reorderable', box).forEach(ph => {
+      ph.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        const ids = order(), before = (me.photos || []).slice();
+        const i = ids.indexOf(ph.dataset.id), j = i + ((e.key === 'ArrowLeft' || e.key === 'ArrowUp') ? -1 : 1);
+        if (j < 0 || j >= ids.length) return;
+        [ids[i], ids[j]] = [ids[j], ids[i]];
+        const id = ph.dataset.id;
+        savePhotoOrder(ids, before).then(() => { const n = box.querySelector('.ph[data-id="' + CSS.escape(id) + '"]'); if (n) n.focus(); });
+      });
+      ph.addEventListener('pointerdown', e => {
+        if (e.button != null && e.button !== 0) return;
+        if (e.target.closest('button, input, textarea, select, a')) return;
+        const cell = ph.closest('.phcell');
+        const sx = e.clientX, sy = e.clientY, touch = e.pointerType !== 'mouse';
+        let active = false, holdT = null, target = null, ghost = null, raf = null, lx = sx, ly = sy;
+        const clearTargets = () => cells().forEach(c => c.classList.remove('droptarget'));
+        const start = () => {
+          active = true;
+          try { ph.setPointerCapture(e.pointerId); } catch {}
+          cell.classList.add('dragging');
+          document.body.classList.add('photodragging');
+          ghost = cell.cloneNode(true);
+          ghost.classList.add('dragghost'); ghost.classList.remove('dragging');
+          ghost.style.width = cell.offsetWidth + 'px'; ghost.style.height = ph.offsetHeight + 'px';
+          document.body.appendChild(ghost);
+          moveGhost();
+          if (navigator.vibrate && touch) { try { navigator.vibrate(10); } catch {} }
+        };
+        const moveGhost = () => { if (ghost) ghost.style.transform = 'translate(' + (lx - cell.offsetWidth / 2) + 'px,' + (ly - ph.offsetHeight / 2) + 'px) scale(1.06)'; };
+        const edgeScroll = () => {
+          raf = null;
+          if (!active) return;
+          const m = 70, h = window.innerHeight;
+          if (ly < m) window.scrollBy(0, -12); else if (ly > h - m) window.scrollBy(0, 12);
+          raf = requestAnimationFrame(edgeScroll);
+        };
+        const pick = () => {
+          clearTargets(); target = null;
+          const el = document.elementFromPoint(lx, ly);
+          const c = el && el.closest && el.closest('#photos .phcell');
+          if (c && c !== cell && c.querySelector('.ph[data-id]')) { target = c; c.classList.add('droptarget'); }
+        };
+        const cleanup = () => {
+          clearTimeout(holdT); if (raf) cancelAnimationFrame(raf);
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', up);
+          window.removeEventListener('pointercancel', cancel);
+          window.removeEventListener('touchmove', blockScroll);
+          if (ghost) ghost.remove();
+          cell.classList.remove('dragging');
+          document.body.classList.remove('photodragging');
+          clearTargets();
+        };
+        const blockScroll = ev => { if (active && ev.cancelable) ev.preventDefault(); };
+        const move = ev => {
+          if (ev.pointerId !== e.pointerId) return;
+          lx = ev.clientX; ly = ev.clientY;
+          const dist = Math.hypot(lx - sx, ly - sy);
+          if (!active) {
+            if (touch) { if (dist > DRAG_SLOP) cleanup(); return; } // treat as a scroll / tap
+            if (dist > 5) start(); else return;
+          }
+          if (ev.cancelable) ev.preventDefault();
+          moveGhost(); pick();
+          if (!raf) raf = requestAnimationFrame(edgeScroll);
+        };
+        const up = ev => {
+          if (ev.pointerId !== e.pointerId) return;
+          const wasActive = active, to = target;
+          cleanup();
+          if (!wasActive || !to) return;
+          const before = (me.photos || []).slice();
+          const ids = order();
+          const fromId = ph.dataset.id, toId = to.querySelector('.ph[data-id]').dataset.id;
+          const i = ids.indexOf(fromId), j = ids.indexOf(toId);
+          if (i < 0 || j < 0 || i === j) return;
+          ids.splice(i, 1); ids.splice(j, 0, fromId);
+          savePhotoOrder(ids, before);
+        };
+        const cancel = () => cleanup();
+        window.addEventListener('pointermove', move, { passive: false });
+        window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', cancel);
+        window.addEventListener('touchmove', blockScroll, { passive: false });
+        if (touch) holdT = setTimeout(() => { if (Math.hypot(lx - sx, ly - sy) <= DRAG_SLOP) start(); }, DRAG_HOLD_MS);
+      });
+      // Long-press on touch shouldn't open the image context menu / callout.
+      ph.addEventListener('contextmenu', e => { if (document.body.classList.contains('photodragging')) e.preventDefault(); });
     });
   }
+
   function settingsHtml() {
     return '<details class="settings"><summary>Settings</summary>' +
       '<p>Mode: ' + (api.mode === 'local' ? 'local preview (this browser only)' : 'live server') + '</p>' +
@@ -1193,6 +1313,7 @@ $('#previewclose', o).focus();
       '<form id="prefsform" novalidate>' +
       '<fieldset class="lookingfor"><legend>Looking for:</legend>' +
       '<label>Gender types</label>' + chipsHtml('interested', O.genderPrefs, genderPrefSelection(p.interestedIn), true) + '<div class="hint">Pick any that fit, or choose Everyone (or leave all unselected) to see everyone.</div>' +
+      '<label>Sexual orientations</label>' + chipsHtml('preforient', O.sexualOrientations || [], me.prefOrientations || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
       '<label>Relationship types</label>' + chipsHtml('prefrel', O.relationshipTypes, me.prefRelationshipTypes || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
       '<label>Children</label>' + chipsHtml('prefchildren', O.childrenLookingFor, childrenPrefSelection(me.prefChildren || 'any'), true) + '<div class="hint">Pick With children, Without children, or both for no preference.</div>' +
       '</fieldset>' +
@@ -1216,10 +1337,11 @@ $('#previewclose', o).focus();
       e.preventDefault();
       const a = +$('#agemin').value, b = +$('#agemax').value;
       try {
-        const r = await api.updatePreferences({ interestedIn: chipValues('interested').length ? chipValues('interested') : ['everyone'], ageMin: Math.min(a, b), ageMax: Math.max(a, b), lookingFor: chipValues('looking'), maxDistanceKm: Number(chipValues('distance')[0] || 0), prefChildren: childrenPrefValue(chipValues('prefchildren')), prefRelationshipTypes: chipValues('prefrel') });
+        const r = await api.updatePreferences({ interestedIn: chipValues('interested').length ? chipValues('interested') : ['everyone'], ageMin: Math.min(a, b), ageMax: Math.max(a, b), lookingFor: chipValues('looking'), maxDistanceKm: Number(chipValues('distance')[0] || 0), prefChildren: childrenPrefValue(chipValues('prefchildren')), prefRelationshipTypes: chipValues('prefrel'), prefOrientations: chipValues('preforient') });
         me.prefs = r.prefs;
         if (r.prefChildren !== undefined) me.prefChildren = r.prefChildren;
-        if (r.prefRelationshipTypes !== undefined) me.prefRelationshipTypes = r.prefRelationshipTypes; toast('Preferences saved.');
+        if (r.prefRelationshipTypes !== undefined) me.prefRelationshipTypes = r.prefRelationshipTypes;
+        if (r.prefOrientations !== undefined) me.prefOrientations = r.prefOrientations; toast('Preferences saved.');
         state.onboarding = false;
         go('discover');
       } catch (err) { renderPrefs(err.message); }

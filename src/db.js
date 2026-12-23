@@ -84,6 +84,9 @@ const ADDED_COLUMNS = [
   ['users', 'interests', "TEXT NOT NULL DEFAULT '[]'"],
   // Photo comments: an optional caption shown over each photo.
   ['photos', 'caption', "TEXT NOT NULL DEFAULT ''"],
+  // Sexual orientation (profile) and preferred sexual orientations for Discover (JSON array; [] = everyone).
+  ['users', 'sexual_orientation', "TEXT NOT NULL DEFAULT ''"],
+  ['users', 'pref_orientations', "TEXT NOT NULL DEFAULT '[]'"],
 ];
 
 const CHAT_PHOTO_TTL_MS = 24 * 60 * 60e3;
@@ -156,6 +159,24 @@ async function addColumnIfMissing(db, table, column, decl) {
   return true;
 }
 
+// The gender option formerly saved as "spectrasexual" is now "spectragender" ("spectrasexual" is a sexual
+// orientation instead). Idempotent: converts saved genders and saved gender preferences (the prefs JSON,
+// whose interestedIn list holds the "Looking for: gender types" choices). Safe on SQLite files and Turso.
+async function renameSpectrasexualGender(db) {
+  let changed = 0;
+  changed += (await db.run("UPDATE users SET gender = 'spectragender' WHERE gender = 'spectrasexual'")).changes || 0;
+  const rows = await db.all("SELECT id, prefs FROM users WHERE prefs LIKE '%spectrasexual%'");
+  for (const r of rows) {
+    let p;
+    try { p = JSON.parse(r.prefs || '{}'); } catch { continue; }
+    if (!p || !Array.isArray(p.interestedIn) || !p.interestedIn.includes('spectrasexual')) continue;
+    p.interestedIn = [...new Set(p.interestedIn.map(x => (x === 'spectrasexual' ? 'spectragender' : x)))];
+    await db.run('UPDATE users SET prefs = ? WHERE id = ?', [JSON.stringify(p), r.id]);
+    changed++;
+  }
+  return changed;
+}
+
 async function migrate(db) {
   await db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
   const row = await db.get('SELECT MAX(version) AS v FROM schema_migrations');
@@ -167,6 +188,7 @@ async function migrate(db) {
   // Idempotent upgrades, re-checked on every start.
   await db.exec(LATER_TABLES);
   for (const [t, c, d] of ADDED_COLUMNS) await addColumnIfMissing(db, t, c, d);
+  await renameSpectrasexualGender(db);
 }
 
 async function openSqlJs(file) {
@@ -228,4 +250,4 @@ async function openDb(opts = {}) {
   return db;
 }
 
-module.exports = { openDb, MIGRATIONS, migrate, purgeExpiredChatPhotos, CHAT_PHOTO_TTL_MS };
+module.exports = { renameSpectrasexualGender, openDb, MIGRATIONS, migrate, purgeExpiredChatPhotos, CHAT_PHOTO_TTL_MS };
