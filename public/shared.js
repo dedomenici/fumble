@@ -16,10 +16,46 @@
     return age;
   }
 
+  // Typed location -> approximate coordinates. Tries the whole text, then the part before the first comma,
+  // then any comma-separated part, then the longest known place name contained in the text as whole words
+  // (so "South London", "Croydon, Surrey" or "Near Tokyo" still resolve). Nicknames like "NYC" are mapped too.
+  const normPlace = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[.'’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  function cityLookup(key) {
+    if (!key) return null;
+    const aliases = O.cityAliases || {};
+    const k = aliases[key] || key;
+    return O.cities[k] || null;
+  }
+  let placeNames = null;
   function locate(city) {
     if (!city) return null;
-    const key = String(city).toLowerCase().split(',')[0].trim();
-    return O.cities[key] || null;
+    const whole = normPlace(city);
+    let hit = cityLookup(whole);
+    if (hit) return hit;
+    const parts = String(city).split(/[,\/;|]| - /).map(normPlace).filter(Boolean);
+    for (const p of parts) { hit = cityLookup(p); if (hit) return hit; }
+    if (!placeNames) {
+      placeNames = [...Object.keys(O.cities), ...Object.keys(O.cityAliases || {})].map(n => [normPlace(n), n]).filter(x => x[0].length >= 4)
+        .sort((a, b) => b[0].length - a[0].length);
+    }
+    const hay = ' ' + whole + ' ';
+    for (const [n] of placeNames) if (hay.includes(' ' + n + ' ')) { hit = cityLookup(n); if (hit) return hit; }
+    return null;
+  }
+
+  // Discover order:
+  //  1. people who already liked you first,
+  //  2. within each group, nearest first: known distance (closest first), then the same location by name
+  //     when the distance is unknown, then everyone else.
+  // items: [{ liked, d, city }]; returns the items in order (stable for ties).
+  const locationKey = c => String(c || '').toLowerCase().split(',')[0].trim();
+  function orderDiscover(items, myCity) {
+    const mine = locationKey(myCity);
+    return items.map((it, i) => {
+      const same = !!(mine && locationKey(it.city) === mine);
+      return { it, i, liked: it.liked ? 0 : 1, rank: it.d != null ? 0 : same ? 1 : 2, d: it.d == null ? Infinity : it.d };
+    }).sort((a, b) => a.liked - b.liked || a.rank - b.rank || (a.rank === 0 ? a.d - b.d : 0) || a.i - b.i).map(x => x.it);
   }
 
   function distanceKm(a, b) {
@@ -377,5 +413,5 @@
     return { value: t };
   }
 
-  return { cleanPhotoCaption, PHOTO_CAPTION_MAX, ageFrom, locate, distanceKm, validateSignup, validateProfile, validatePrefs, parsePrefs, compatible, profileComplete, promptEntries, validatePrompts, MANDATORY_PROMPT, parseRelTypes, orientationOf, parseOrientations, validateOrientation, validatePrefOrientations, hasChildrenOf, prefChildrenOf, validateProfileExtras, validatePrefExtras, matchesExtras, cleanInterest, interestKey, parseInterests, validateInterests, hasInterest };
+  return { cleanPhotoCaption, PHOTO_CAPTION_MAX, ageFrom, locate, distanceKm, orderDiscover, locationKey, validateSignup, validateProfile, validatePrefs, parsePrefs, compatible, profileComplete, promptEntries, validatePrompts, MANDATORY_PROMPT, parseRelTypes, orientationOf, parseOrientations, validateOrientation, validatePrefOrientations, hasChildrenOf, prefChildrenOf, validateProfileExtras, validatePrefExtras, matchesExtras, cleanInterest, interestKey, parseInterests, validateInterests, hasInterest };
 });

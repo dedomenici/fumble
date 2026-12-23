@@ -103,16 +103,16 @@ test('saving curated + custom interests via PUT /api/me/profile and PUT /api/me;
   void demo;
 });
 
-test('all 24 demo profiles have varied, overlapping interests', async () => {
+test('all 34 demo profiles have varied, overlapping interests', async () => {
   const rows = await db.all('SELECT demo_key, interests FROM users WHERE is_demo = 1');
-  assert.equal(rows.length, 24);
+  assert.equal(rows.length, 34);
   assert.ok(rows.every(r => JSON.parse(r.interests).length >= 3), 'every demo profile has interests');
-  assert.equal([VIEWER, ...PROFILES].filter(p => (p.interests || []).length).length, 24);
+  assert.equal([VIEWER, ...PROFILES].filter(p => (p.interests || []).length).length, 34);
   const counts = {};
   for (const r of rows) for (const t of JSON.parse(r.interests)) counts[t.toLowerCase()] = (counts[t.toLowerCase()] || 0) + 1;
   assert.ok(Object.values(counts).filter(v => v >= 3).length >= 8, 'several interests shared by 3+ demo profiles');
   const preview = fs.readFileSync(path.join(__dirname, '..', 'public', 'demo-data.js'), 'utf8');
-  assert.equal((preview.match(/interests: \[/g) || []).length, 24, 'static preview roster has interests too');
+  assert.equal((preview.match(/interests: \[/g) || []).length, 34, 'static preview roster has interests too');
 });
 
 test('backfill gives empty demo profiles their seed interests and never touches real accounts', async () => {

@@ -104,6 +104,7 @@
       adminDemoSeed: () => req('POST', '/api/admin/demo/seed', {}),
       adminDemoClear: () => req('POST', '/api/admin/demo/clear', {}),
       adminDemoRefresh: () => req('POST', '/api/admin/demo/refresh', {}),
+      adminDemoResetSwipes: () => req('POST', '/api/mod/demo/reset-swipes', {}),
       adminSettings: b => req('PUT', '/api/admin/settings', b),
     };
   }

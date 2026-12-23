@@ -1077,10 +1077,10 @@ $('#previewclose', o).focus();
       '<input type="file" id="photofile" accept="image/*" hidden>' +
       '<form id="profileform" novalidate>' +
       '<label for="pname">Display name</label><input id="pname" type="text" maxlength="40" value="' + esc(me.displayName) + '">' +
-      '<label for="pdob">Date of birth</label><input id="pdob" type="date" value="' + esc(me.birthdate || '') + '">' +
+      '<label for="pdob">Date of birth <span class="labelnote">(only your age will be shown)</span></label><input id="pdob" type="date" value="' + esc(me.birthdate || '') + '">' +
       '<label for="pgender">I am</label>' + selectHtml('pgender', 'Gender', O.genders, me.gender || '', 'Choose your gender') +
       '<label for="porientation">Sexual orientation</label>' + selectHtml('porientation', 'Sexual orientation', O.sexualOrientations || [], me.sexualOrientation || '', 'Choose your sexual orientation (optional)') +
-      '<label for="pcity">City</label><input id="pcity" type="text" maxlength="60" value="' + esc(me.city || '') + '" placeholder="e.g. London">' +
+      '<label for="pcity">Location</label><input id="pcity" type="text" maxlength="60" value="' + esc(me.city || '') + '" placeholder="e.g. South London, Croydon, New York"><div class="hint">Used to show how far away people are and to sort Discover nearest first.</div>' +
       '<label>Children</label>' + chipsHtml('children', O.childrenStatus, [me.hasChildren || ''], false) +
       '<label>Relationship types I’m open to</label>' + chipsHtml('reltypes', O.relationshipTypes, me.relationshipTypes || [], true) + '<div class="hint">Pick any that fit, including ethical non-monogamy. Shown on your card.</div>' +
       '<label id="interestslabel">Interests</label>' +
@@ -1467,6 +1467,7 @@ $('#previewclose', o).focus();
       (demo.present ? '' : '<button class="btn small" id="demoseed" type="button">Add demo profiles</button>') +
       (demo.present ? '<button class="btn small" id="demorefresh" type="button">Refresh demo profiles &amp; photos</button>' : '') +
       (demo.present ? '<button class="btn small danger" id="democlear" type="button">Clear demo profiles</button>' : '') +
+      '<button class="btn small" id="demoresetswipes" type="button">Reset demo swipes (show all profiles again)</button>' +
       '<button class="btn small" id="debugrefresh" type="button">Refresh</button></div>';
   }
   function chatBotHtml(cb) {
@@ -1507,6 +1508,15 @@ $('#previewclose', o).focus();
       try { const r = await api.adminDemoRefresh(); toast('Demo profiles refreshed: ' + (r.added || 0) + ' added, ' + (r.refreshed || 0) + ' photo sets updated.'); } catch (e) { toast(e.message); }
       renderMod();
     };
+    const resetBtn = $('#demoresetswipes');
+    if (resetBtn) resetBtn.onclick = async () => {
+      resetBtn.disabled = true;
+      try {
+        const r = await api.adminDemoResetSwipes();
+        toast('Demo swipes reset: ' + (r.swipesCleared || 0) + ' swipe' + (r.swipesCleared === 1 ? '' : 's') + ' and ' + (r.matchesCleared || 0) + ' demo match' + (r.matchesCleared === 1 ? '' : 'es') + ' cleared. All demo profiles are back in Discover.');
+      } catch (e) { toast(e.message); }
+      resetBtn.disabled = false;
+    };
     const dl = $('#demologin');
     if (dl && d.demo && d.demo.login) dl.onclick = async () => {
       try { await api.logout(); } catch {}
@@ -1521,7 +1531,7 @@ $('#previewclose', o).focus();
       '<div class="panel" id="debugpanel"><b>Debug &amp; Demo Mode</b><div id="debugbody"><p class="hint">Loading…</p></div></div>' +
       '<div class="panel"><b>Invite codes</b><p class="hint">Make a fresh invite code to share with someone.</p><button class="btn" id="adminnewinvite">Generate invite code</button><div id="admininvitecode"></div></div>' +
       '<div class="panel" id="reportspanel"><b>Reports <span class="pill badge-count" id="reportcount" hidden></span></b><div id="reportsbody"><p class="hint">Loading…</p></div></div>' +
-      '<label for="modsearch">Search users</label><input id="modsearch" type="search" placeholder="Name, email or city" value="' + esc(state.modQuery || '') + '">' +
+      '<label for="modsearch">Search users</label><input id="modsearch" type="search" placeholder="Name, email or location" value="' + esc(state.modQuery || '') + '">' +
       '<div id="modlist"><p class="hint">Loading…</p></div>', { nav: true });
     $('#adminnewinvite').onclick = async () => {
       try {

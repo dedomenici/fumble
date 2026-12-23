@@ -75,10 +75,10 @@ const jpegSize = buf => {
   return null;
 };
 
-test('demo seed creates the expanded roster (24) with valid, light 4:5 JPEG photos', async () => {
+test('demo seed creates the expanded roster (24, now 34 with global profiles) with valid, light 4:5 JPEG photos', async () => {
   const rows = await db.all('SELECT id, demo_key, email, gender, relationship_types FROM users WHERE is_demo = 1');
-  assert.equal(rows.length, 24);
-  assert.equal(PROFILES.length + 1, 24);
+  assert.equal(rows.length, 34);
+  assert.equal(PROFILES.length + 1, 34);
   assert.ok(rows.every(r => /@(demo\.)?fumble\.app$/.test(r.email)));
   assert.ok(new Set(rows.map(r => r.gender)).size >= 3, 'varied genders');
   assert.ok(rows.filter(r => JSON.parse(r.relationship_types).includes('enm')).length >= 4, 'includes ethical non-monogamy');
@@ -211,12 +211,12 @@ test('refresh demo profiles & photos adds missing demo profiles and replaces old
   }
   const maya = await db.get("SELECT id FROM users WHERE demo_key = 'maya'");
   await db.run("UPDATE photos SET data = ?, bytes = 3 WHERE user_id = ?", [Buffer.from([0xff, 0xd8, 0xff]), maya.id]);
-  assert.equal((await db.get('SELECT COUNT(*) AS n FROM users WHERE is_demo = 1')).n, 15);
+  assert.equal((await db.get('SELECT COUNT(*) AS n FROM users WHERE is_demo = 1')).n, 25);
 
   const r = await admin('POST', '/api/admin/demo/refresh', {});
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.added, 9);
-  assert.equal(r.data.demo.count, 24);
+  assert.equal(r.data.demo.count, 34);
   const ph = await db.get('SELECT data FROM photos WHERE user_id = ? ORDER BY position LIMIT 1', [maya.id]);
   assert.ok(Buffer.from(ph.data).equals(fs.readFileSync(path.join(ROOT, 'public', 'demo', 'maya.jpg'))));
   assert.deepEqual(await db.all('SELECT id, email, display_name, bio FROM users WHERE is_demo = 0 ORDER BY id'), realBefore);

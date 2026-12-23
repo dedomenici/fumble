@@ -86,6 +86,7 @@ img { display: block; max-width: 100%; }
 .nav .badge { position: absolute; margin-left: 22px; margin-top: -4px; background: var(--pink-d); color: #fff; border-radius: 99px; font-size: 10px; padding: 0 5px; }
 
 /* forms */
+label .labelnote { font-weight: 500; color: var(--muted); }
 label { display: block; font-size: 13px; font-weight: 700; color: var(--ink-2); margin: 16px 0 6px; }
 input[type=text], input[type=email], input[type=password], input[type=date], textarea, select {
   width: 100%; padding: 13px 14px; border-radius: 14px; border: 1px solid var(--line-strong); background: var(--surface); font-size: 16px; transition: border-color .15s, box-shadow .15s; }

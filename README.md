@@ -19,7 +19,7 @@ Sign-up is open by default; set `REQUIRE_INVITE=true` to make it invite-only. Th
 - **Optional site password gate:** off by default. Set `SITE_PASSWORD` to turn it on (server-checked cookie).
 - **Accounts:** sign up, log in, log out. Passwords hashed with \`crypto.scrypt\`; sessions in an httpOnly cookie (or a bearer token for cross-site use).
 - **Photos:** upload up to 5 profile photos (multipart on the server, stored in the database with EXIF/GPS metadata stripped), with preview, delete and reorder. Photos are compressed in the browser before upload to low-res JPEG (max ~800 px, ~80–120 KB or less) to keep storage and bandwidth tiny.
-- **Profile:** display name, date of birth, gender, city, bio, and five grounded prompts ("What I'm done with on dating apps", "A good Sunday, for me, looks like", …).
+- **Profile:** display name, date of birth, gender, location, bio, and five grounded prompts ("What I'm done with on dating apps", "A good Sunday, for me, looks like", …).
 - **Preferences:** interested in, age range, looking for, distance.
 - **Discover:** swipe cards with touch or mouse drag, plus accessible Pass / Like buttons and arrow keys. Filtered by both people's preferences. Mutual likes make a match, with an "It's a fumble!" moment.
 - **Undo, report, block:** an Undo button brings back your last swipe (within 24 hours; refused if the match already has messages). A Report flag on each card, and a ⋮ menu in chat with Report and Block, send reports to the moderator. Blocking removes the match and hides both people from each other everywhere.

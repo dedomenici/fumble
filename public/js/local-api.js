@@ -110,7 +110,7 @@
     return arr;
   }
   function mkUser(p, id, email, pwHash, isDemo) {
-    const ll = S.locate(p.city);
+    const ll = (typeof p.lat === 'number' && typeof p.lng === 'number') ? [p.lat, p.lng] : S.locate(p.city);
     return {
       id, email, password_hash: pwHash, is_demo: isDemo ? 1 : 0, demo_key: p.key || null,
       display_name: p.name || '', birthdate: p.birthdate || null, gender: p.gender || null, city: p.city || '',
@@ -389,12 +389,11 @@
         const p = await publicProfile(c);
         const d = S.distanceKm(u, c);
         p.distanceKm = d == null ? null : Math.round(d);
-        p._liked = likedMe.has(c.id) ? 0 : 1;
-        out.push(p);
+        out.push({ p, liked: likedMe.has(c.id), d, city: c.city });
       }
-      out.sort((a, b) => a._liked - b._liked);
-      out.forEach(p => delete p._liked);
-      return { candidates: out, profileComplete: S.profileComplete(u, u.photos.length), canUndo: undoCheck(u.id).ok };
+      // People who already like you first, then nearest first within each group (same as GET /api/discover).
+      const sorted = S.orderDiscover(out, u.city).map(x => x.p);
+      return { candidates: sorted, profileComplete: S.profileComplete(u, u.photos.length), canUndo: undoCheck(u.id).ok };
     },
     // Everyone else who shares an interest, nearest first (known distance, then same city, then the rest).
     // Excludes you and anyone blocked in either direction. Mirrors GET /api/interests/profiles.
@@ -791,6 +790,20 @@
       let r = syncDemoRoster();
       if (!db.users.some(isDemoAccount)) { await addDemoProfiles(); r = { added: db.users.filter(isDemoAccount).length, refreshed: 0 }; }
       return Object.assign({ ok: true, added: r.added, refreshed: r.refreshed }, await this.adminDebug());
+    },
+    // Preview copy of POST /api/mod/demo/reset-swipes (admin only).
+    async adminDemoResetSwipes() {
+      const a = this._admin();
+      const demoIds = new Set(db.users.filter(u => isDemoAccount(u) && u.id !== a.id).map(u => u.id));
+      const before = db.swipes.length;
+      db.swipes = db.swipes.filter(s => !(s.from === a.id && demoIds.has(s.to)));
+      const gone = new Set(db.matches.filter(m => (m.a === a.id && demoIds.has(m.b)) || (m.b === a.id && demoIds.has(m.a))).map(m => m.id));
+      const msgsBefore = db.messages.length;
+      db.messages = db.messages.filter(x => !gone.has(x.match_id));
+      db.pending = (db.pending || []).filter(x => !gone.has(x.match_id));
+      db.matches = db.matches.filter(m => !gone.has(m.id));
+      save();
+      return { ok: true, swipesCleared: before - db.swipes.length, matchesCleared: gone.size, messagesCleared: msgsBefore - db.messages.length, demoProfiles: demoIds.size };
     },
     async adminSettings(b) {
       this._admin();

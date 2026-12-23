@@ -146,14 +146,14 @@ test('admin debug info, demo clear (only demo accounts) and demo re-seed', async
   assert.match(d.data.apiUrl, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.equal(d.data.demo.present, true);
   assert.equal(d.data.demo.login.email, 'demo@fumble.app');
-  assert.equal(d.data.users.demo, 24);
+  assert.equal(d.data.users.demo, 34);
   assert.equal(d.data.users.real, 3);
   assert.ok(d.data.version);
 
   const realBefore = (await s.db.all('SELECT id, email FROM users WHERE is_demo = 0 ORDER BY id')).map(u => u.email);
   const c = await admin('POST', '/api/admin/demo/clear', {});
   assert.equal(c.status, 200, JSON.stringify(c.data));
-  assert.equal(c.data.removed, 24);
+  assert.equal(c.data.removed, 34);
   assert.equal(c.data.demo.present, false);
   assert.equal(c.data.demo.login, null);
   const left = (await s.db.all('SELECT email FROM users ORDER BY id')).map(u => u.email);
@@ -168,7 +168,7 @@ test('admin debug info, demo clear (only demo accounts) and demo re-seed', async
   const sd = await admin('POST', '/api/admin/demo/seed', {});
   assert.equal(sd.status, 200);
   assert.equal(sd.data.seeded, true);
-  assert.equal(sd.data.demo.count, 24);
+  assert.equal(sd.data.demo.count, 34);
   assert.equal((await admin('POST', '/api/admin/demo/seed', {})).data.seeded, false);
   assert.equal((await client(s.base)('POST', '/api/auth/login', { email: 'demo@fumble.app', password: 'fumble123' })).status, 200);
 });

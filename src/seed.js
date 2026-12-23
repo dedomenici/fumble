@@ -36,7 +36,7 @@ async function refreshDemoCaptions(db) {
 }
 
 async function insertProfile(db, p, email, passwordHash) {
-  const ll = locate(p.city) || [null, null];
+  const ll = (typeof p.lat === 'number' && typeof p.lng === 'number') ? [p.lat, p.lng] : (locate(p.city) || [null, null]);
   const r = await db.run(
     `INSERT INTO users (email,password_hash,is_demo,demo_key,display_name,birthdate,gender,city,lat,lng,bio,prompts,prefs,has_children,relationship_types,interests,created_at)
      VALUES (?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -238,7 +238,7 @@ function demoRosterVersion() {
   for (const f of fs.readdirSync(DEMO_DIR).filter(f => f.endsWith('.jpg')).sort()) { h.update(f); h.update(fs.readFileSync(path.join(DEMO_DIR, f))); }
   h.update(JSON.stringify([VIEWER, ...PROFILES].map(p => [p.key, p.gender])));
   // Bumped to force one more full demo photo refresh (replaces any lingering cartoon / SVG demo photos).
-  h.update('demo-photo-refresh-v3-realistic');
+  h.update('demo-photo-refresh-v4-global-roster');
   return h.digest('hex').slice(0, 16);
 }
 
@@ -283,4 +283,4 @@ async function syncDemoRosterIfStale(db) {
   return r;
 }
 
-module.exports = { refreshDemoOrientations, refreshDemoCaptions, replaceSmokeTestCartoons, seed, seedIfEmpty, refreshDemoTraits, refreshDemoInterests, welcomeNewUser, demoStatus, clearDemo, syncDemoRoster, syncDemoRosterIfStale };
+module.exports = { DEMO_WHERE, refreshDemoOrientations, refreshDemoCaptions, replaceSmokeTestCartoons, seed, seedIfEmpty, refreshDemoTraits, refreshDemoInterests, welcomeNewUser, demoStatus, clearDemo, syncDemoRoster, syncDemoRosterIfStale };

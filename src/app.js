@@ -463,13 +463,12 @@ function createApp(db, opts = {}) {
       if (!p.photos.length) continue;
       const d = S.distanceKm(me, c);
       p.distanceKm = d == null ? null : Math.round(d);
-      p._liked = likedMe.has(c.id) ? 0 : 1;
-      out.push(p);
+      out.push({ p, liked: likedMe.has(c.id), d, city: c.city });
     }
-    // People who already like you come first, so a match is easy to find while testing.
-    out.sort((a, b) => a._liked - b._liked);
-    out.forEach(p => delete p._liked);
-    res.json({ candidates: out, profileComplete: S.profileComplete(me, (await photosOf(me.id)).length), canUndo: await canUndo(me.id) });
+    // People who already like you come first, so a match is easy to find while testing;
+    // within each group, nearest first (known distance, then same location by name, then the rest).
+    const sorted = S.orderDiscover(out, me.city).map(x => x.p);
+    res.json({ candidates: sorted, profileComplete: S.profileComplete(me, (await photosOf(me.id)).length), canUndo: await canUndo(me.id) });
   }));
 
 
@@ -1063,6 +1062,31 @@ function createApp(db, opts = {}) {
     let r = await seedLib.syncDemoRoster(db);
     if (!r.present) { await seedLib.seed(db); r = { present: true, added: (await seedLib.demoStatus(db)).demoUsers, refreshed: 0, seeded: true }; }
     res.json(Object.assign({ ok: true, added: r.added, refreshed: r.refreshed, seeded: !!r.seeded }, await debugInfo(req)));
+  }));
+
+  // Mod / demo tools: bring every demo profile back into the current admin's Discover.
+  // Clears ONLY this admin's own swipes on seeded demo accounts, plus this admin's matches (and their messages)
+  // with seeded demo accounts. Demo profiles' likes of the admin are kept, so they still show "liked you" first.
+  // Real people's swipes, matches and messages are never touched.
+  app.post('/api/mod/demo/reset-swipes', limitBy(lim.admin, userOrIp), adminOnly(async (req, res) => {
+    const me = req.user.id;
+    const demoIds = (await db.all('SELECT id FROM users WHERE ' + seedLib.DEMO_WHERE + ' AND id != ?', [me])).map(r => Number(r.id));
+    let swipes = 0, matches = 0, messages = 0;
+    if (demoIds.length) {
+      const list = demoIds.join(',');
+      const mids = (await db.all('SELECT id FROM matches WHERE (user_a = ? AND user_b IN (' + list + ')) OR (user_b = ? AND user_a IN (' + list + '))', [me, me])).map(r => Number(r.id));
+      const stmts = [];
+      if (mids.length) {
+        const ml = mids.join(',');
+        messages = (await db.get('SELECT COUNT(*) AS n FROM messages WHERE match_id IN (' + ml + ')')).n;
+        stmts.push(['DELETE FROM messages WHERE match_id IN (' + ml + ')', []], ['DELETE FROM matches WHERE id IN (' + ml + ')', []]);
+      }
+      swipes = (await db.get('SELECT COUNT(*) AS n FROM swipes WHERE from_id = ? AND to_id IN (' + list + ')', [me])).n;
+      stmts.push(['DELETE FROM swipes WHERE from_id = ? AND to_id IN (' + list + ')', [me]]);
+      await db.batch(stmts);
+      matches = mids.length;
+    }
+    res.json({ ok: true, swipesCleared: swipes, matchesCleared: matches, messagesCleared: messages, demoProfiles: demoIds.length });
   }));
 
   app.get('/api/admin/debug', adminOnly(async (req, res) => res.json(await debugInfo(req))));

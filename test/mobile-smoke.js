@@ -271,7 +271,7 @@ async function flow(browser, url, label, shots) {
   });
   const pv2 = await page.evaluate(() => { const o = document.getElementById('profilepreview'); if (!o) return null; const ph = o.querySelector('.photo').getBoundingClientRect(); return { interests: [...o.querySelectorAll('.interest[data-interest]')].map(b => b.textContent), ratio: ph.width / ph.height, badges: [...o.querySelectorAll('.badges .badge')].map(b => b.textContent) }; });
   check('preview: saved interests show as bubbles (' + (pv2 && pv2.interests.join(', ')) + ')', !!pv2 && JSON.stringify(pv2.interests) === JSON.stringify(['Books', 'Film & cinema', 'pottery classes']));
-  check('preview: no duplicate gender / looking-for bubbles (' + (pv2 && pv2.badges.join(', ')) + ')', !!pv2 && !pv2.badges.some(b => /^(Woman|Man|Non-binary)$/.test(b.trim()) || /^Looking for:/.test(b.trim())));
+  check('preview: no duplicate gender / looking-for bubbles (' + (pv2 && pv2.badges.join(', ')) + ')', !!pv2 && !pv2.badges.some(b => /^(Woman|Man|Female|Male|Non-binary)$/.test(b.trim()) || /^Looking for:/.test(b.trim())));
   check('preview: photo is 3:4 portrait (' + (pv2 && pv2.ratio.toFixed(3)) + ')', !!pv2 && Math.abs(pv2.ratio - 3 / 4) < 0.03);
   check('preview: modal shows own card (' + (pv && pv.name) + ') with bio, no Report / Pass / Like, Close button', !!pv && /^Casey/.test(pv.name) && pv.bio && !pv.report && !pv.actions && pv.close);
   if (shots) await page.screenshot({ path: path.join(OUT, shots + '-preview.png') });
