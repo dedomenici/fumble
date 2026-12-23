@@ -296,10 +296,47 @@
       clearTimeout(scrollTick); scrollTick = setTimeout(paint, 60);
       paint();
     }, { passive: true });
+    // Tap on a photo: top part goes back to the previous photo, bottom part advances (and stops auto-scroll).
+    let tapX = 0, tapY = 0, tapTop = 0, tapOk = false;
+    reel.addEventListener('pointerdown', e => { tapOk = e.isPrimary !== false; tapX = e.clientX; tapY = e.clientY; tapTop = card.scrollTop; }, { passive: true });
+    reel.addEventListener('pointermove', e => { if (Math.abs(e.clientX - tapX) > 8 || Math.abs(e.clientY - tapY) > 8) tapOk = false; }, { passive: true });
+    reel.addEventListener('pointercancel', () => { tapOk = false; }, { passive: true });
+    reel.addEventListener('pointerup', e => {
+      if (!tapOk || Math.abs(card.scrollTop - tapTop) > 2 || Math.abs(e.clientX - tapX) > 8 || Math.abs(e.clientY - tapY) > 8) return;
+      tapOk = false;
+      const r = reel.getBoundingClientRect();
+      reel._tapPhoto(e.clientY < r.top + r.height / 2 ? -1 : 1);
+    });
+    reel._tapPhoto = dir => {
+      ctl.stop(true);
+      const i = idxNow();
+      const next = i + dir;
+      if (next >= 0 && next < n) { goTo(next); return; }
+      // Past the last / first photo: carry on scrolling the whole card so the profile text comes into view.
+      if (dir > 0 && card.scrollHeight > card.clientHeight) card.scrollBy({ top: Math.round(card.clientHeight * 0.6), behavior: reduceMotion ? 'auto' : 'smooth' });
+      else if (dir < 0 && card.scrollTop > 0) card.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+    };
     dots.forEach((d, k) => {
       d.addEventListener('pointerdown', e => e.stopPropagation());
       d.addEventListener('click', e => { e.stopPropagation(); ctl.stop(true); goTo(k); });
     });
+    let chainY = null, chainFrom = 0, chainCard0 = 0, chainOn = false;
+    reel.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) { chainY = null; return; }
+      chainY = e.touches[0].clientY; chainFrom = idxNow(); chainCard0 = card.scrollTop; chainOn = false;
+    }, { passive: true });
+    reel.addEventListener('touchmove', e => {
+      if (chainY == null || e.touches.length !== 1) return;
+      const dy = chainY - e.touches[0].clientY; // > 0: finger moved up, wants to go further down the profile
+      const atEnd = reel.scrollTop >= reel.scrollHeight - reel.clientHeight - 2;
+      const atStart = reel.scrollTop <= 2;
+      if (!chainOn && ((dy > 6 && atEnd && card.scrollHeight > card.clientHeight) || (dy < -6 && atStart && card.scrollTop > 0))) chainOn = true;
+      if (chainOn) {
+        if (e.cancelable) e.preventDefault();
+        card.scrollTop = chainCard0 + dy;
+      }
+    }, { passive: false });
+    reel.addEventListener('touchend', () => { chainY = null; chainOn = false; }, { passive: true });
     // Start after the first pause, so the first photo is seen before anything moves.
     schedule();
     return ctl;
@@ -431,25 +468,23 @@
     if (!card) return;
     const c = deck[0];
     let sx = 0, sy = 0, dx = 0, dragging = false, moved = false, pid = null;
-    let axis = null, fromReel = false;
+    let axis = null, touch = false, scrollTop0 = 0, captured = false;
     card.addEventListener('pointerdown', e => {
-      if (e.target.closest('.info') && e.target.closest('.info').scrollHeight > e.target.closest('.info').clientHeight) return;
-      // Touches that start on the vertical photo reel are decided by direction first (see pointermove),
-      // so scrolling photos up/down never drags the card sideways.
-      fromReel = !!(e.target.closest && e.target.closest('.photoreel.multi, .vind'));
-      axis = null;
+      // Direction is decided first: vertical gestures scroll the card (photo + profile text together) or the
+      // photos, and never drag the card sideways. The pointer is only captured once a horizontal drag starts,
+      // so native vertical scrolling is never blocked.
+      axis = null; touch = e.pointerType !== 'mouse'; scrollTop0 = card.scrollTop; captured = false;
       dragging = true; moved = false; pid = e.pointerId; sx = e.clientX; sy = e.clientY; dx = 0;
-      if (fromReel) return;
-      card.setPointerCapture(pid); card.classList.add('dragging');
+      if (!touch) { try { card.setPointerCapture(pid); captured = true; } catch {} }
     });
     card.addEventListener('pointermove', e => {
       if (!dragging || e.pointerId !== pid) return;
       dx = e.clientX - sx; const dy = e.clientY - sy;
-      if (fromReel && !axis) {
+      if (!axis) {
         if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-        if (Math.abs(dy) >= Math.abs(dx)) { axis = 'v'; dragging = false; dx = 0; return; } // vertical: scrolling photos
+        if (Math.abs(dy) >= Math.abs(dx)) { axis = 'v'; dragging = false; dx = 0; card.classList.remove('dragging'); return; }
         axis = 'h';
-        try { card.setPointerCapture(pid); } catch {}
+        if (!captured) { try { card.setPointerCapture(pid); captured = true; } catch {} }
         card.classList.add('dragging');
       }
       if (Math.abs(dx) > 6) moved = true;
@@ -458,10 +493,18 @@
       card.querySelector('.stamp-pass').style.opacity = Math.max(0, Math.min(1, -dx / 90));
     });
     const end = e => {
-      if (!dragging || (pid != null && e.pointerId !== pid)) return;
+      if (pid != null && e.pointerId !== pid) return;
+      const wasDrag = dragging && axis === 'h';
+      const wasTap = dragging && !axis && Math.abs(e.clientX - sx) < 8 && Math.abs(e.clientY - sy) < 8 && Math.abs(card.scrollTop - scrollTop0) < 2;
       dragging = false; card.classList.remove('dragging');
-      if (dx > 90) decide('like'); else if (dx < -90) decide('pass');
-      else { card.style.transform = ''; card.querySelector('.stamp-like').style.opacity = 0; card.querySelector('.stamp-pass').style.opacity = 0; }
+      if (wasDrag) {
+        if (dx > 90) decide('like'); else if (dx < -90) decide('pass');
+        else { card.style.transform = ''; card.querySelector('.stamp-like').style.opacity = 0; card.querySelector('.stamp-pass').style.opacity = 0; }
+      } else {
+        dx = 0; card.style.transform = '';
+        const like = card.querySelector('.stamp-like'), pass = card.querySelector('.stamp-pass');
+        if (like) like.style.opacity = 0; if (pass) pass.style.opacity = 0;
+      }
     };
     card.addEventListener('pointerup', end);
     card.addEventListener('pointercancel', end);

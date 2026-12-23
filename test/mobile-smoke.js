@@ -260,6 +260,29 @@ async function flow(browser, url, label, shots) {
   await sleep(3400);
   const rs4 = await reelState('#profilepreview');
   check('preview: tapping the photo stops auto-scroll (' + rs3.auto + ') and hides the suggestion dot', rs3.auto === 'stopped' && !rs3.hint && rs4.idx === rs3.idx);
+  {
+    const ridx = () => page.evaluate(() => { const reel = document.querySelector('#profilepreview .photoreel'); return { idx: Math.round(reel.scrollTop / reel.clientHeight), top: Math.round(document.querySelector('#profilepreview .card').scrollTop) }; });
+    await page.$eval('#profilepreview .photoreel', el => { el.scrollTop = 0; });
+    await page.$eval('#profilepreview .card', el => { el.scrollTop = 0; }); await sleep(300);
+    const pb2 = await (await page.$('#profilepreview .photoreel')).boundingBox();
+    await page.touchscreen.tap(pb2.x + pb2.width / 2, pb2.y + pb2.height * 0.75); await sleep(900);
+    const t1 = await ridx();
+    await page.touchscreen.tap(pb2.x + pb2.width / 2, pb2.y + pb2.height * 0.25); await sleep(900);
+    const t2 = await ridx();
+    check('preview: tapping the bottom of the photo advances to the next photo (' + (t1.idx + 1) + '), tapping the top goes back (' + (t2.idx + 1) + ')', t1.idx === 1 && t2.idx === 0);
+    const cdp2 = await page.createCDPSession();
+    const ib2 = await (await page.$('#profilepreview .info')).boundingBox();
+    const cb2 = await (await page.$('#profilepreview .card')).boundingBox();
+    const y2 = Math.min(ib2.y + 40, cb2.y + cb2.height - 15);
+    const x2 = ib2.x + ib2.width / 2;
+    await cdp2.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x2, y: y2 }] });
+    for (let i = 1; i <= 10; i++) { await cdp2.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x2, y: y2 - (y2 - cb2.y - 10) * i / 10 }] }); await sleep(16); }
+    await cdp2.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(1000);
+    const sc = await page.evaluate(() => { const card = document.querySelector('#profilepreview .card'); const pr = card.querySelector('.photo').getBoundingClientRect(), cr = card.getBoundingClientRect(); return { top: Math.round(card.scrollTop), shown: Math.round(Math.max(0, pr.bottom - cr.top)), pos: getComputedStyle(card.querySelector('.photo')).position }; });
+    check('preview: swiping up on the profile text scrolls the photo up and away with it (card scrollTop ' + sc.top + ', photo visible ' + sc.shown + 'px, photo position ' + sc.pos + ')', sc.top > 50 && sc.shown < pb2.height - 50 && sc.pos !== 'sticky' && sc.pos !== 'fixed');
+    await page.$eval('#profilepreview .card', el => { el.scrollTop = 0; }); await sleep(300);
+  }
   await page.click('#profilepreview .vind button');
   await sleep(900);
   const rs5 = await reelState('#profilepreview');
@@ -302,6 +325,39 @@ async function flow(browser, url, label, shots) {
     }
     if (shots) await page.screenshot({ path: path.join(OUT, shots + '-reel-discover.png') });
   }
+  // Unified card scroll + tap to change photo (Richard's UX clarification)
+  await page.click('.nav button[data-view=discover]');
+  await page.waitForSelector('.deck .card.top, .empty');
+  {
+    const cdp = await page.createCDPSession();
+    const vswipe = async (x, y1, y2) => {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: y1 }] });
+      for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y1 + (y2 - y1) * i / 10 }] }); await sleep(16); }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await sleep(1000);
+    };
+    const cst = () => page.evaluate(() => { const card = document.querySelector('.deck .card.top'); if (!card) return null; const reel = card.querySelector('.photoreel'); const pr = card.querySelector('.photo').getBoundingClientRect(), cr = card.getBoundingClientRect(); return { id: card.dataset.id, overflow: getComputedStyle(card).overflowY, scrollable: card.scrollHeight > card.clientHeight, top: Math.round(card.scrollTop), shown: Math.round(Math.max(0, pr.bottom - cr.top)), photoH: Math.round(pr.height), sticky: getComputedStyle(card.querySelector('.photo')).position, idx: Math.round(reel.scrollTop / reel.clientHeight), slides: reel.querySelectorAll('.photoslide').length }; });
+    for (let k = 0; k < 10; k++) { const c = await cst(); if (c && c.slides > 1) break; if (!(await page.$('#btnpass'))) break; await page.click('#btnpass'); await sleep(600); }
+    await page.$eval('.deck .card.top', c => { c.scrollTop = 0; }); await sleep(200);
+    let c0 = await cst();
+    const ib = await (await page.$('.deck .card.top .info')).boundingBox();
+    const cb = await (await page.$('.deck .card.top')).boundingBox();
+    const iy = Math.min(ib.y + 40, cb.y + cb.height - 15);
+    await vswipe(ib.x + ib.width / 2, iy, Math.max(cb.y + 10, iy - 260));
+    const c1 = await cst();
+    check('discover: card scrolls as one (' + c0.overflow + '), swiping up on the profile text scrolls the photo up and away (photo visible ' + c0.shown + 'px -> ' + c1.shown + 'px), photo not sticky (' + c1.sticky + ')', c0.scrollable && c1.top > 50 && c1.shown < c0.shown - 50 && c1.sticky !== 'sticky' && c1.sticky !== 'fixed' && c1.id === c0.id);
+    if (shots) await page.screenshot({ path: path.join(OUT, shots + '-unified-scroll.png') });
+    await page.$eval('.deck .card.top', c => { c.scrollTop = 0; }); await sleep(300);
+    if (c0.slides > 1) {
+      const pb = await (await page.$('.deck .card.top .photoreel')).boundingBox();
+      await page.touchscreen.tap(pb.x + pb.width / 2, pb.y + pb.height * 0.75); await sleep(900);
+      const t1 = await cst();
+      await page.touchscreen.tap(pb.x + pb.width / 2, pb.y + pb.height * 0.25); await sleep(900);
+      const t2 = await cst();
+      check('discover: tapping the bottom of the photo advances to the next photo (' + (t1.idx + 1) + '), tapping the top goes back (' + (t2.idx + 1) + ')', t1.idx === 1 && t2.idx === 0 && t1.top === 0);
+    }
+  }
+
   await page.click('.nav button[data-view=profile]');
   await page.waitForSelector('#photos .ph[data-id]');
   // Re-crop an existing photo (Crop button) keeps its slot

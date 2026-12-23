@@ -477,3 +477,10 @@ fieldset.lookingfor label:first-of-type { margin-top: 6px; }
 .phcapinput:focus { outline: 2px solid var(--teal); outline-offset: 0; border-color: var(--teal); }
 .phcapsave { border: 0; border-radius: 9px; background: var(--teal); color: #fff; font: inherit; font-size: 11px; font-weight: 700; padding: 0 7px; cursor: pointer; }
 .phcapsave[hidden] { display: none; }
+
+/* ---------- unified card scroll: the photo scrolls up and away with the profile text (never sticky) ---------- */
+.card { overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; scroll-behavior: auto; }
+.card::-webkit-scrollbar { display: none; width: 0; }
+.card .photo { position: relative; flex: 0 0 auto; }
+.card .info { max-height: none; overflow: visible; }
+.card .photoreel:not(.multi) { overflow-y: hidden; }
