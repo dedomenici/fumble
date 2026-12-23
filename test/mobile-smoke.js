@@ -157,8 +157,9 @@ async function flow(browser, url, label, shots) {
   await page.click('#profileform button[type=submit]');
   await page.waitForSelector('#prefsform');
   check('profile saved, preferences next', true);
-  const lf = await page.evaluate(() => ({ labels: [...document.querySelectorAll('#prefsform .lookingfor label')].map(l => l.textContent), orient: [...document.querySelectorAll('[data-chips=preforient] .chip')].map(c => c.textContent), genders: [...document.querySelectorAll('[data-chips=interested] .chip')].map(c => c.textContent) }));
+  const lf = await page.evaluate(() => ({ labels: [...document.querySelectorAll('#prefsform .lookingfor label')].map(l => l.textContent), orient: [...document.querySelectorAll('[data-chips=preforient] .chip')].map(c => c.textContent), genders: [...document.querySelectorAll('[data-chips=interested] .chip')].map(c => c.textContent), chLegend: (document.querySelector('#children-pref-section legend') || {}).textContent || '', chOpts: [...document.querySelectorAll('#children-pref-section .pref-opt strong')].map(el => el.textContent) }));
   check('Looking for: includes Sexual orientations chips (' + lf.labels.join(' / ') + ')', lf.labels.includes('Sexual orientations') && lf.orient.includes('Spectrasexual') && lf.genders.includes('Spectragender'));
+  check('Preferences: dedicated "Children — who you want to see" section (' + lf.chOpts.join(' / ') + ')', lf.chLegend === 'Children — who you want to see' && lf.chOpts.includes('Everyone') && lf.chOpts.includes('People without children') && lf.chOpts.includes('People with children'));
   await page.click('[data-chips=preforient] .chip[data-val=bisexual]');
   await page.click('[data-chips=preforient] .chip[data-val=bisexual]'); // back to Everyone
   await page.click('#prefsform button[type=submit]');
@@ -657,6 +658,48 @@ async function flow(browser, url, label, shots) {
       check('Pass and Like stay centred (mid ' + Math.round(mid) + ' vs bar centre ' + Math.round((lay.bar.l + lay.bar.r) / 2) + ')', Math.abs(mid - (lay.bar.l + lay.bar.r) / 2) < 3);
     }
   }
+
+  // Children visibility filter: Discover filter sheet + Profile separation
+  await page.click('.nav button[data-view=profile]');
+  await page.waitForSelector('#profile-children-pref');
+  const profKids = await page.evaluate(() => ({
+    ownLabel: [...document.querySelectorAll('#profileform label')].some(l => /Do you have children?/.test(l.textContent)),
+    prefLegend: (document.querySelector('#profile-children-pref legend') || {}).textContent || '',
+    prefCount: document.querySelectorAll('#profile-children-pref .pref-opt').length,
+  }));
+  check('profile: separates "Do you have children?" from "Children — who you want to see"', profKids.ownLabel && profKids.prefLegend === 'Children — who you want to see' && profKids.prefCount === 3);
+
+  await page.click('.nav button[data-view=discover]');
+  await page.waitForSelector('#discover-children-btn');
+  await page.click('#discover-children-btn');
+  await page.waitForSelector('#discover-children-modal .pref-opt[data-val=yes]');
+  // Switch to "People with children" -> every visible card must have "Has children"
+  await page.click('#discover-children-modal .pref-opt[data-val=yes]');
+  await page.waitForFunction(() => !document.getElementById('discover-children-modal') && (document.getElementById('discover-children-val') || {}).textContent === 'With children', { timeout: 6000 });
+  await page.waitForSelector('.deck .card.top, .empty');
+  const onlyParentsOk = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('.deck .card')];
+    return cards.length > 0 && cards.every(c => [...c.querySelectorAll('.badge.kids')].some(b => b.textContent === 'Has children'));
+  });
+  check('discover filter: "People with children" shows only profiles with children', onlyParentsOk);
+  // Switch to "People without children" -> no visible card may have "Has children"
+  await page.click('#discover-children-btn');
+  await page.waitForSelector('#discover-children-modal .pref-opt[data-val=no]');
+  await page.click('#discover-children-modal .pref-opt[data-val=no]');
+  await page.waitForFunction(() => !document.getElementById('discover-children-modal') && (document.getElementById('discover-children-val') || {}).textContent === 'Without children', { timeout: 6000 });
+  await page.waitForSelector('.deck .card.top, .empty');
+  const noParentsOk = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('.deck .card')];
+    return cards.length > 0 && cards.every(c => ![...c.querySelectorAll('.badge.kids')].some(b => b.textContent === 'Has children'));
+  });
+  check('discover filter: "People without children" hides profiles with children', noParentsOk);
+  // Switch back to "Everyone"
+  await page.click('#discover-children-btn');
+  await page.waitForSelector('#discover-children-modal .pref-opt[data-val=any]');
+  await page.click('#discover-children-modal .pref-opt[data-val=any]');
+  await page.waitForFunction(() => !document.getElementById('discover-children-modal') && (document.getElementById('discover-children-val') || {}).textContent === 'Everyone', { timeout: 6000 });
+  await page.waitForSelector('.deck .card.top, .empty');
+  check('discover filter: "Everyone" restores the full deck', !!(await page.$('.deck .card.top')));
 
   // Invites tab: simple share card
   await page.click('.nav button[data-view=invites]');

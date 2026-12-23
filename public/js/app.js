@@ -37,8 +37,47 @@
     const arr = (Array.isArray(list) ? list : []).map(x => legacy[x] || x);
     return !arr.length || arr.includes('everyone') ? ['everyone'] : arr;
   }
-  // Saved pref_children ('any' | 'yes' | 'no') -> With / Without children chips (any = both).
-  const childrenPrefSelection = pc => (pc === 'yes' ? ['yes'] : pc === 'no' ? ['no'] : ['yes', 'no']);
+  // Children visibility preference ('any' | 'no' | 'yes'): dedicated section shared by Preferences, Profile and Discover Filters.
+  const normalizeChildrenPref = pc => (pc === 'yes' || pc === 'no' ? pc : 'any');
+  const childrenPrefShort = pc => (pc === 'no' ? 'Without children' : pc === 'yes' ? 'With children' : 'Everyone');
+  const childrenPrefToast = pc => (pc === 'no' ? 'Showing people without children.' : pc === 'yes' ? 'Showing people with children.' : 'Showing everyone.');
+  function childrenPrefSectionHtml(selected, { id = 'children-pref-section', heading = 'Children — who you want to see' } = {}) {
+    const cur = normalizeChildrenPref(selected);
+    const opts = (O.childrenPrefs || [
+      { id: 'any', label: 'Everyone', hint: 'Show profiles of people with or without children' },
+      { id: 'no', label: 'People without children', hint: 'Hide profiles of people with children' },
+      { id: 'yes', label: 'People with children', hint: 'Only show profiles of people with children' },
+    ]);
+    return '<fieldset class="children-pref" id="' + esc(id) + '">' +
+      '<legend>' + esc(heading) + '</legend>' +
+      '<p class="hint children-pref-lead">Choose whether you want to see profiles of people with children or not.</p>' +
+      '<div class="pref-options" role="radiogroup" aria-label="' + esc(heading) + '" data-children-pref>' +
+      opts.map(o => '<button type="button" class="pref-opt" role="radio" data-val="' + esc(o.id) + '" aria-checked="' + (o.id === cur ? 'true' : 'false') + '">' +
+        '<span class="pref-opt-dot" aria-hidden="true"></span>' +
+        '<span class="pref-opt-text"><strong>' + esc(o.label) + '</strong>' + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</span>' +
+        '</button>').join('') +
+      '</div></fieldset>';
+  }
+  function bindChildrenPref(container, onChange) {
+    const group = container && container.querySelector('[data-children-pref]');
+    if (!group) return;
+    const btns = [...group.querySelectorAll('.pref-opt')];
+    const select = (b, trigger) => {
+      btns.forEach(x => x.setAttribute('aria-checked', x === b ? 'true' : 'false'));
+      if (trigger && onChange) onChange(normalizeChildrenPref(b.dataset.val));
+    };
+    btns.forEach((b, i) => {
+      b.addEventListener('click', () => select(b, true));
+      b.addEventListener('keydown', e => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); const n = btns[(i + 1) % btns.length]; n.focus(); select(n, true); }
+        else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); const n = btns[(i - 1 + btns.length) % btns.length]; n.focus(); select(n, true); }
+      });
+    });
+  }
+  function childrenPrefSelected(container) {
+    const el = container && container.querySelector('[data-children-pref] .pref-opt[aria-checked="true"]');
+    return normalizeChildrenPref(el && el.dataset.val);
+  }
   const lookingLabel = id => (O.lookingFor.find(p => p.id === id) || { label: id }).label;
   const relType = id => (O.relationshipTypes || []).find(p => p.id === id);
   const relLabel = id => (relType(id) || { label: id }).short || relType(id).label;
@@ -199,9 +238,53 @@
   }
 
   // ---------- discover ----------
+  function openDiscoverFiltersSheet() {
+    const prev = document.getElementById('discover-children-modal');
+    if (prev) prev.remove();
+    const wrap = document.createElement('div');
+    wrap.className = 'overlay';
+    wrap.id = 'discover-children-modal';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.setAttribute('aria-label', 'Discover filters');
+    wrap.innerHTML = '<div class="sheet children-filter-sheet">' +
+      '<h2>Discover filters</h2>' +
+      childrenPrefSectionHtml(me && me.prefChildren, { id: 'discover-children-pref', heading: 'Children — who you want to see' }) +
+      '<div class="sheetbtns">' +
+      '<button type="button" class="btn ghost small" id="dfilter-allprefs">All preferences</button>' +
+      '<button type="button" class="btn small" id="dfilter-close">Done</button>' +
+      '</div></div>';
+    document.body.appendChild(wrap);
+    const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    wrap.addEventListener('click', e => { if (e.target === wrap) close(); });
+    wrap.querySelector('#dfilter-close').onclick = close;
+    wrap.querySelector('#dfilter-allprefs').onclick = () => { close(); go('prefs'); };
+    bindChildrenPref(wrap, async val => {
+      if (me && normalizeChildrenPref(me.prefChildren) === val) { close(); return; }
+      try {
+        const r = await api.updatePreferences({ prefChildren: val });
+        if (me) {
+          if (r.prefs) me.prefs = r.prefs;
+          me.prefChildren = r.prefChildren !== undefined ? r.prefChildren : val;
+        }
+        close();
+        toast(childrenPrefToast(val));
+        renderDiscover();
+      } catch (err) { toast(err.message || 'Could not save filter.'); }
+    });
+  }
+
   async function renderDiscover() {
-    shell(topBar('<button class="iconbtn" id="toprefs">Preferences</button>') + '<div id="deckwrap"><p class="hint">Finding people…</p></div>', { nav: true });
+    const pc = normalizeChildrenPref(me && me.prefChildren);
+    const filterBar = '<div class="discover-filters" id="discover-filters">' +
+      '<button type="button" class="filter-pill' + (pc !== 'any' ? ' active' : '') + '" id="discover-children-btn" aria-haspopup="dialog">' +
+      '<span class="filter-pill-k">Children:</span> <strong id="discover-children-val">' + esc(childrenPrefShort(pc)) + '</strong> <span aria-hidden="true">▾</span>' +
+      '</button></div>';
+    shell(topBar('<button class="iconbtn" id="toprefs">Preferences</button>') + filterBar + '<div id="deckwrap"><p class="hint">Finding people…</p></div>', { nav: true });
     $('#toprefs').onclick = () => go('prefs');
+    $('#discover-children-btn').onclick = () => openDiscoverFiltersSheet();
     let data;
     try { data = await api.discover(); } catch (e) { if (e.status === 401) return renderWelcome('Please log in.'); toast(e.message); return; }
     if (!data.profileComplete) {
@@ -1710,7 +1793,7 @@ $('#previewclose', o).focus();
       '<label for="pgender">I am</label>' + selectHtml('pgender', 'Gender', O.genders, me.gender || '', 'Choose your gender') +
       '<label for="porientation">Sexual orientation</label>' + selectHtml('porientation', 'Sexual orientation', O.sexualOrientations || [], me.sexualOrientation || '', 'Choose your sexual orientation (optional)') +
       locationFieldHtml(me) +
-      '<label>Children</label>' + chipsHtml('children', O.childrenStatus, [me.hasChildren || ''], false) +
+      '<label>Do you have children?</label>' + chipsHtml('children', O.childrenStatus, [me.hasChildren || ''], false) + '<div class="hint">Your own status, shown on your profile card.</div>' +
       '<label>Relationship types I’m open to</label>' + chipsHtml('reltypes', O.relationshipTypes, me.relationshipTypes || [], true) + '<div class="hint">Pick any that fit, including ethical non-monogamy. Shown on your card.</div>' +
       '<label id="interestslabel">Interests</label>' +
       '<div class="hint" id="interestshint">Pick from the list or add your own (up to ' + INTEREST_LIMIT + '). They show as bubbles at the bottom of your profile, and people can tap them to find others who share them.</div>' +
@@ -1722,9 +1805,20 @@ $('#previewclose', o).focus();
       (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') +
       '<div style="margin-top:20px"><button class="btn primary block" type="submit">' + (onboarding ? 'Save and set preferences' : 'Save profile') + '</button></div>' +
       '</form>' +
-      (onboarding ? '' : '<div style="margin-top:12px"><button class="btn ghost block" id="goprefs">Preferences</button></div>') +
+      (onboarding ? '' : '<div class="profile-children-pref-wrap">' + childrenPrefSectionHtml(me.prefChildren || 'any', { id: 'profile-children-pref', heading: 'Children — who you want to see' }) + '</div><div style="margin-top:12px"><button class="btn ghost block" id="goprefs">All preferences</button></div>') +
       settingsHtml(), { nav: !onboarding });
     bindChips(root);
+    if (!onboarding) {
+      const pcp = $('#profile-children-pref');
+      bindChildrenPref(pcp, async val => {
+        try {
+          const r = await api.updatePreferences({ prefChildren: val });
+          if (r.prefs) me.prefs = r.prefs;
+          me.prefChildren = r.prefChildren !== undefined ? r.prefChildren : val;
+          toast(childrenPrefToast(me.prefChildren));
+        } catch (err) { toast(err.message || 'Could not save preference.'); }
+      });
+    }
     bindInterestPicker();
     bindPromptEditor();
     bindLocationField();
@@ -1933,9 +2027,6 @@ $('#previewclose', o).focus();
     if ($('#resetlocal')) $('#resetlocal').onclick = async () => { if (confirm('Reset the local preview? This clears accounts, swipes and chats saved in this browser.')) { await api.resetLocal(); me = null; renderWelcome(); } };
   }
 
-  // With + Without (or neither) = no preference.
-  const childrenPrefValue = vals => (vals.includes('yes') && !vals.includes('no')) ? 'yes' : (vals.includes('no') && !vals.includes('yes')) ? 'no' : 'any';
-
   // ---------- preferences ----------
   async function renderPrefs(msg) {
     const p = me.prefs || O.defaultPrefs;
@@ -1945,8 +2036,8 @@ $('#previewclose', o).focus();
       '<label>Gender types</label>' + chipsHtml('interested', O.genderPrefs, genderPrefSelection(p.interestedIn), true) + '<div class="hint">Pick any that fit, or choose Everyone (or leave all unselected) to see everyone.</div>' +
       '<label>Sexual orientations</label>' + chipsHtml('preforient', O.sexualOrientations || [], me.prefOrientations || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
       '<label>Relationship types</label>' + chipsHtml('prefrel', O.relationshipTypes, me.prefRelationshipTypes || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
-      '<label>Children</label>' + chipsHtml('prefchildren', O.childrenLookingFor, childrenPrefSelection(me.prefChildren || 'any'), true) + '<div class="hint">Pick With children, Without children, or both for no preference.</div>' +
       '</fieldset>' +
+      childrenPrefSectionHtml(me.prefChildren || 'any', { id: 'children-pref-section', heading: 'Children — who you want to see' }) +
       '<label for="agemin">Age range: <span id="agelabel">' + p.ageMin + ' – ' + p.ageMax + '</span></label>' +
       '<div class="range-row"><span>18</span><input id="agemin" type="range" min="18" max="99" value="' + p.ageMin + '" aria-label="Minimum age"><input id="agemax" type="range" min="18" max="99" value="' + p.ageMax + '" aria-label="Maximum age"><span>99</span></div>' +
       '<label>What I hope to find</label>' + chipsHtml('looking', O.lookingFor, p.lookingFor || [], true) + '<div class="hint">Leave empty to see everyone.</div>' +
@@ -1955,6 +2046,7 @@ $('#previewclose', o).focus();
       '<div style="margin-top:22px"><button class="btn primary block" type="submit">' + (state.onboarding ? 'Save and start looking' : 'Save preferences') + '</button></div>' +
       '</form>', { nav: !state.onboarding });
     bindChips(root);
+    bindChildrenPref(root);
     // "Everyone" is exclusive of the other interested-in chips.
     $$('[data-chips="interested"] .chip').forEach(ch => ch.addEventListener('click', () => {
       const all = $$('[data-chips="interested"] .chip');
@@ -1967,7 +2059,7 @@ $('#previewclose', o).focus();
       e.preventDefault();
       const a = +$('#agemin').value, b = +$('#agemax').value;
       try {
-        const r = await api.updatePreferences({ interestedIn: chipValues('interested').length ? chipValues('interested') : ['everyone'], ageMin: Math.min(a, b), ageMax: Math.max(a, b), lookingFor: chipValues('looking'), maxDistanceKm: Number(chipValues('distance')[0] || 0), prefChildren: childrenPrefValue(chipValues('prefchildren')), prefRelationshipTypes: chipValues('prefrel'), prefOrientations: chipValues('preforient') });
+        const r = await api.updatePreferences({ interestedIn: chipValues('interested').length ? chipValues('interested') : ['everyone'], ageMin: Math.min(a, b), ageMax: Math.max(a, b), lookingFor: chipValues('looking'), maxDistanceKm: Number(chipValues('distance')[0] || 0), prefChildren: childrenPrefSelected(root), prefRelationshipTypes: chipValues('prefrel'), prefOrientations: chipValues('preforient') });
         me.prefs = r.prefs;
         if (r.prefChildren !== undefined) me.prefChildren = r.prefChildren;
         if (r.prefRelationshipTypes !== undefined) me.prefRelationshipTypes = r.prefRelationshipTypes;

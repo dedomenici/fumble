@@ -218,3 +218,50 @@ test('shared rules used by the static preview match the spec', () => {
   assert.equal(S.matchesExtras({ pref_relationship_types: ['enm'] }, { relationship_types: ['open'] }), false);
   assert.equal(S.matchesExtras({ pref_relationship_types: ['enm', 'open'] }, { relationship_types: ['open'] }), true);
 });
+
+
+test('partial prefChildren update preserves other preferences and filters Discover across all 3 modes', async () => {
+  const tag = 'chsec' + Date.now();
+  const viewer = await mkUser('ChSecViewer' + tag, { gender: 'man' });
+  await mkUser(tag + 'WithKids', { hasChildren: 'yes', relationshipTypes: ['long_term'] });
+  await mkUser(tag + 'WithoutKids', { hasChildren: 'no', relationshipTypes: ['long_term'] });
+  await viewer('PUT', '/api/me/preferences', { ageMin: 22, ageMax: 48, maxDistanceKm: 0, prefRelationshipTypes: ['long_term'], prefChildren: 'any' });
+  const mine = r => names(r).filter(x => x.startsWith(tag)).sort();
+  assert.deepEqual(mine(await viewer('GET', '/api/discover')), [tag + 'WithKids', tag + 'WithoutKids']);
+
+  // Partial update to 'no' (People without children) keeps age/relationship prefs intact
+  let r = await viewer('PUT', '/api/me/preferences', { prefChildren: 'no' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.prefChildren, 'no');
+  assert.equal(r.data.prefs.ageMin, 22);
+  assert.equal(r.data.prefs.ageMax, 48);
+  assert.deepEqual(r.data.prefRelationshipTypes, ['long_term']);
+  assert.deepEqual(mine(await viewer('GET', '/api/discover')), [tag + 'WithoutKids']);
+
+  // Partial update to 'yes' (People with children)
+  r = await viewer('PUT', '/api/me/preferences', { prefChildren: 'yes' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.prefChildren, 'yes');
+  assert.deepEqual(mine(await viewer('GET', '/api/discover')), [tag + 'WithKids']);
+
+  // Back to 'any' (Everyone)
+  r = await viewer('PUT', '/api/me/preferences', { prefChildren: 'any' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.prefChildren, 'any');
+  assert.deepEqual(mine(await viewer('GET', '/api/discover')), [tag + 'WithKids', tag + 'WithoutKids']);
+});
+
+test('UI has a dedicated "Children — who you want to see" section separate from own status', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  const O = require('../public/options.js');
+  assert.deepEqual(O.childrenPrefs.map(x => x.id), ['any', 'no', 'yes']);
+  assert.equal(O.childrenPrefs[0].label, 'Everyone');
+  assert.equal(O.childrenPrefs[1].label, 'People without children');
+  assert.equal(O.childrenPrefs[2].label, 'People with children');
+  assert.match(js, /Do you have children\?/);
+  assert.match(js, /Children — who you want to see/);
+  assert.match(js, /discover-children-btn/);
+  assert.match(js, /discover-children-modal/);
+});

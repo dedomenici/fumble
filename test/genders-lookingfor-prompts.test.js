@@ -158,7 +158,7 @@ test('UI: Looking for section, gender chips incl. Spectrasexual, prompt pickers,
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'app.css'), 'utf8');
   assert.match(js, /<legend>Looking for:<\/legend>/);
   assert.match(js, /chipsHtml\('interested', O\.genderPrefs/);
-  assert.match(js, /chipsHtml\('prefchildren', O\.childrenLookingFor/);
+  assert.match(js, /childrenPrefSectionHtml\(/);
   assert.match(js, /<select class="promptq"/);
   assert.match(js, /\(required\)/);
   assert.match(css, /\.photostrip img \{ width: 105px; height: 140px; aspect-ratio: 3 \/ 4/);

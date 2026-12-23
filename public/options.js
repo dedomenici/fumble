@@ -80,9 +80,9 @@
       { id: 'yes', label: 'Have children' },
     ],
     childrenPrefs: [
-      { id: 'any', label: 'No preference' },
-      { id: 'no', label: 'Prefer no children' },
-      { id: 'yes', label: 'Prefer has children' },
+      { id: 'any', label: 'Everyone', hint: 'Show profiles of people with or without children' },
+      { id: 'no', label: 'People without children', hint: 'Hide profiles of people with children' },
+      { id: 'yes', label: 'People with children', hint: 'Only show profiles of people with children' },
     ],
     // Relationship types someone is open to / seeking. Ethical non-monogamy is listed prominently.
     relationshipTypes: [
