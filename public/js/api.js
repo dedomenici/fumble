@@ -68,6 +68,8 @@
       logout: () => { ls.set('fumble.token', null); return req('POST', '/api/auth/logout'); },
       me: () => req('GET', '/api/me').then(fixPhotos).catch(e => { if (e.status === 401) return { user: null }; throw e; }),
       updateProfile: b => req('PUT', '/api/me/profile', b).then(fixPhotos),
+      geocode: q => req('GET', '/api/geocode?q=' + encodeURIComponent(q)),
+      reverseGeocode: (lat, lng) => req('GET', '/api/geocode/reverse?lat=' + encodeURIComponent(lat) + '&lng=' + encodeURIComponent(lng)),
       getPreferences: () => req('GET', '/api/me/preferences'),
       updatePreferences: b => req('PUT', '/api/me/preferences', b),
       uploadPhotos: (files, caption) => { const fd = new FormData(); [...files].forEach(f => fd.append('photos', f, f.name || 'photo.jpg')); if (caption) fd.append('caption', caption); return req('POST', '/api/me/photos', fd, true).then(fixPhotos); },

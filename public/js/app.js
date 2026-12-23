@@ -1067,6 +1067,243 @@ $('#previewclose', o).focus();
     return prompts;
   }
 
+
+  // ---------- Location search checker + map picker ----------
+  // Lets people double-check which "Greenwich" (London or New York?) their location means.
+  const locState = { text: null, lat: null, lng: null, label: '' };
+  const fmtCoord = (lat, lng) => Number(lat).toFixed(2) + ', ' + Number(lng).toFixed(2);
+  const hasCoords = (lat, lng) => typeof lat === 'number' && typeof lng === 'number' && isFinite(lat) && isFinite(lng);
+
+  function locationFieldHtml(m) {
+    locState.text = m.city || '';
+    locState.lat = hasCoords(m.lat, m.lng) ? m.lat : null;
+    locState.lng = hasCoords(m.lat, m.lng) ? m.lng : null;
+    locState.label = m.city || '';
+    return '<label for="pcity">Location</label>' +
+      '<div class="locwrap"><input id="pcity" type="text" maxlength="60" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="locresults" value="' + esc(m.city || '') + '" placeholder="e.g. South London, Croydon, New York">' +
+      '<ul class="locresults" id="locresults" role="listbox" aria-label="Matching places" hidden></ul></div>' +
+      '<div class="locactions"><button type="button" class="btn small" id="loccheck">Check location</button>' +
+      '<button type="button" class="btn small" id="locmap">Choose on map</button>' +
+      '<button type="button" class="btn small ghost" id="locme">Use my location</button></div>' +
+      '<div class="locstatus" id="locstatus" aria-live="polite"></div>' +
+      '<div class="hint">Used to show how far away people are and to sort Discover nearest first. Check your location so places with the same name (like Greenwich, London and Greenwich, New York) aren’t mixed up. Only an approximate area is used, never shown to others as coordinates.</div>';
+  }
+
+  function bindLocationField() {
+    const input = $('#pcity'), list = $('#locresults'), status = $('#locstatus');
+    if (!input) return;
+    let results = [], timer = null, seq = 0, active = -1;
+
+    const renderStatus = (msg) => {
+      const v = input.value.trim();
+      if (msg) { status.innerHTML = '<span class="locnote">' + esc(msg) + '</span>'; return; }
+      if (!v) { status.innerHTML = ''; return; }
+      if (locState.text === v && hasCoords(locState.lat, locState.lng)) {
+        status.innerHTML = '<span class="locpill" id="locpill">✓ ' + esc(locState.label || v) + ' (' + esc(fmtCoord(locState.lat, locState.lng)) + ')</span>';
+        return;
+      }
+      const ll = window.FUMBLE_SHARED && S_locate(v);
+      status.innerHTML = ll
+        ? '<span class="locnote">Approximate match: ' + esc(fmtCoord(ll[0], ll[1])) + '. Tap <b>Check location</b> to confirm the right place.</span>'
+        : '<span class="locnote">Not recognised yet. Tap <b>Check location</b> or <b>Choose on map</b> so distances work.</span>';
+    };
+    const closeList = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); active = -1; };
+    const showResults = (rs, q) => {
+      results = rs || [];
+      if (!results.length) {
+        list.innerHTML = '<li class="locempty">No places found for “' + esc(q) + '”. Try adding a city or country, or use <b>Choose on map</b>.</li>';
+      } else {
+        list.innerHTML = results.map((r, i) => '<li role="option" id="locopt' + i + '" data-i="' + i + '" aria-selected="false"><span class="locname">' + esc(r.label) + '</span><span class="loccoords">' + esc(fmtCoord(r.lat, r.lng)) + '</span></li>').join('');
+      }
+      list.hidden = false; input.setAttribute('aria-expanded', 'true');
+    };
+    const search = async (q, { open = true } = {}) => {
+      const my = ++seq;
+      try {
+        const r = await api.geocode(q);
+        if (my !== seq) return;
+        if (open) showResults(r.results || [], q);
+      } catch (e) {
+        if (my !== seq) return;
+        if (open) { list.innerHTML = '<li class="locempty">' + esc(e.message || 'Could not check that location.') + '</li>'; list.hidden = false; }
+      }
+    };
+    const pick = (r) => {
+      input.value = r.shortName.slice(0, 60);
+      locState.text = input.value.trim(); locState.lat = r.lat; locState.lng = r.lng; locState.label = r.shortName;
+      closeList(); renderStatus();
+    };
+    const checkNow = () => {
+      const q = input.value.trim();
+      if (q.length < 2) { renderStatus('Type your location first, then tap Check location.'); input.focus(); return; }
+      search(q);
+    };
+
+    input.addEventListener('input', () => {
+      renderStatus();
+      clearTimeout(timer);
+      const q = input.value.trim();
+      if (q.length < 2) { closeList(); seq++; return; }
+      timer = setTimeout(() => search(q), 350);
+    });
+    input.addEventListener('keydown', e => {
+      if (list.hidden) { if (e.key === 'Enter') { e.preventDefault(); checkNow(); } return; }
+      const items = $$('li[data-i]', list);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        active = e.key === 'ArrowDown' ? Math.min(items.length - 1, active + 1) : Math.max(0, active - 1);
+        items.forEach((li, i) => li.setAttribute('aria-selected', i === active ? 'true' : 'false'));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (active >= 0 && results[active]) pick(results[active]); else closeList();
+      } else if (e.key === 'Escape') closeList();
+    });
+    // Close when tapping elsewhere (not on blur: tapping "Check location" blurs the input first).
+      document.addEventListener('pointerdown', e => { if (!list.hidden && e.target !== input && !list.contains(e.target) && e.target !== $('#loccheck')) closeList(); });
+    list.addEventListener('mousedown', e => e.preventDefault());
+    list.addEventListener('click', e => { const li = e.target.closest('li[data-i]'); if (li && results[Number(li.dataset.i)]) pick(results[Number(li.dataset.i)]); });
+    $('#loccheck').onclick = checkNow;
+    $('#locmap').onclick = () => openLocationMap(input, (lat, lng, place) => {
+      locState.lat = lat; locState.lng = lng;
+      if (place && (!input.value.trim() || place.replaceText)) { input.value = place.shortName.slice(0, 60); }
+      locState.text = input.value.trim();
+      locState.label = place && place.shortName ? place.shortName : locState.text;
+      closeList(); renderStatus();
+    }, () => ({ lat: locState.text === input.value.trim() ? locState.lat : null, lng: locState.text === input.value.trim() ? locState.lng : null }));
+    const meBtn = $('#locme');
+    if (!navigator.geolocation) meBtn.hidden = true;
+    meBtn.onclick = () => {
+      renderStatus('Finding your location…');
+      navigator.geolocation.getCurrentPosition(async pos => {
+        // Rounded to ~1 km on the device; the server rounds to ~100 m.
+        const lat = Math.round(pos.coords.latitude * 100) / 100, lng = Math.round(pos.coords.longitude * 100) / 100;
+        let place = null;
+        try { place = (await api.reverseGeocode(lat, lng)).place; } catch {}
+        if (place && place.shortName) input.value = place.shortName.slice(0, 60);
+        locState.lat = lat; locState.lng = lng; locState.text = input.value.trim(); locState.label = (place && place.shortName) || locState.text;
+        closeList(); renderStatus();
+        toast('Location found. Check the pin with “Choose on map” if you like.');
+      }, () => renderStatus('Couldn’t get your location. Type it and tap Check location instead.'), { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
+    };
+    renderStatus();
+  }
+  function S_locate(v) { try { return window.FUMBLE_SHARED.locate(v); } catch { return null; } }
+
+  // Payload extras for saving: send the confirmed coordinates when the text still matches the confirmation.
+  function locationPayload(cityText) {
+    const v = String(cityText || '').trim();
+    if (locState.text === v && hasCoords(locState.lat, locState.lng)) return { lat: locState.lat, lng: locState.lng };
+    return {};
+  }
+
+  // Lightweight slippy map (OpenStreetMap tiles, no libraries). Pan by dragging, zoom with +/−,
+  // tap / click to move the pin.
+  function openLocationMap(input, onConfirm, currentCoords) {
+    return new Promise(async resolve => {
+      const TILE = 256;
+      let z = 11, pin = null, center = { lat: 30, lng: 0 };
+      const cur = currentCoords ? currentCoords() : {};
+      if (hasCoords(cur.lat, cur.lng)) { pin = { lat: cur.lat, lng: cur.lng }; center = { lat: cur.lat, lng: cur.lng }; z = 12; }
+      else {
+        const typed = input.value.trim();
+        let ll = typed ? S_locate(typed) : null;
+        if (typed.length >= 2) { try { const r = await api.geocode(typed); if (r.results && r.results[0]) ll = [r.results[0].lat, r.results[0].lng]; } catch {} }
+        if (ll) { pin = { lat: ll[0], lng: ll[1] }; center = { lat: ll[0], lng: ll[1] }; z = 12; }
+        else z = 2;
+      }
+      const o = document.createElement('div');
+      o.className = 'overlay locmapoverlay'; o.id = 'locmapmodal';
+      o.innerHTML = '<div class="sheet locmapmodal" role="dialog" aria-modal="true" aria-labelledby="locmaptitle">' +
+        '<h3 id="locmaptitle">Choose on map</h3><p class="hint">Drag to move the map, use + and − to zoom, and tap or click to place your pin. Only an approximate area is saved.</p>' +
+        '<div class="locmap" id="locmapview" tabindex="0" aria-label="Map. Tap to place your pin."><div class="locmaptiles" id="locmaptiles"></div>' +
+        '<div class="locmappin" id="locmappin" hidden aria-hidden="true"><svg viewBox="0 0 24 32" width="30" height="40"><path d="M12 31S2 18.5 2 11a10 10 0 0 1 20 0c0 7.5-10 20-10 20z" fill="#e0417a" stroke="#fff" stroke-width="2"/><circle cx="12" cy="11" r="4" fill="#fff"/></svg></div>' +
+        '<div class="locmapzoom"><button type="button" id="loczoomin" aria-label="Zoom in">+</button><button type="button" id="loczoomout" aria-label="Zoom out">−</button></div>' +
+        '<div class="locmapattr">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div></div>' +
+        '<div class="locmapinfo" id="locmapinfo" aria-live="polite"></div>' +
+        '<div class="locmapbtns"><button type="button" class="btn ghost" id="locmapcancel">Cancel</button><button type="button" class="btn primary" id="locmapconfirm">Confirm pin</button></div></div>';
+      document.body.appendChild(o);
+      const view = o.querySelector('#locmapview'), tiles = o.querySelector('#locmaptiles'), pinEl = o.querySelector('#locmappin'), info = o.querySelector('#locmapinfo');
+      const clampLat = lat => Math.max(-85, Math.min(85, lat));
+      const proj = (lat, lng, zz) => { const n = TILE * Math.pow(2, zz); const s = Math.sin(clampLat(lat) * Math.PI / 180); return { x: (lng + 180) / 360 * n, y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n }; };
+      const unproj = (x, y, zz) => { const n = TILE * Math.pow(2, zz); const lng = x / n * 360 - 180; const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI; return { lat, lng: ((lng + 540) % 360) - 180 }; };
+      let place = null, revSeq = 0;
+      const showInfo = () => {
+        if (!pin) { info.innerHTML = '<span class="locnote">Tap the map to drop a pin.</span>'; return; }
+        info.innerHTML = '<span class="locpill">📍 ' + esc(place ? place.shortName : 'Pin dropped') + ' (' + esc(fmtCoord(pin.lat, pin.lng)) + ')</span>' +
+          (place && place.shortName ? ' <button type="button" class="linkbtn" id="locusename">Use this name</button>' : '');
+        const b = info.querySelector('#locusename');
+        if (b) b.onclick = () => { place.replaceText = true; input.value = place.shortName.slice(0, 60); b.replaceWith(Object.assign(document.createElement('span'), { className: 'locnote', textContent: 'Name updated' })); };
+      };
+      const lookupPlace = async () => {
+        if (!pin) return;
+        const my = ++revSeq;
+        try { const r = await api.reverseGeocode(pin.lat, pin.lng); if (my === revSeq) { place = r.place || null; showInfo(); } } catch {}
+      };
+      function draw() {
+        const w = view.clientWidth, h = view.clientHeight;
+        const c = proj(center.lat, center.lng, z);
+        const left = c.x - w / 2, top = c.y - h / 2;
+        const n = Math.pow(2, z);
+        const x0 = Math.floor(left / TILE), x1 = Math.floor((left + w) / TILE), y0 = Math.floor(top / TILE), y1 = Math.floor((top + h) / TILE);
+        const want = new Set();
+        for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+          if (y < 0 || y >= n) continue;
+          const tx = ((x % n) + n) % n;
+          const key = z + '/' + tx + '/' + y;
+          want.add(key);
+          let img = tiles.querySelector('img[data-k="' + key + '"]');
+          if (!img) { img = document.createElement('img'); img.dataset.k = key; img.alt = ''; img.draggable = false; img.decoding = 'async'; img.src = 'https://tile.openstreetmap.org/' + key + '.png'; tiles.appendChild(img); }
+          img.style.transform = 'translate(' + Math.round(x * TILE - left) + 'px,' + Math.round(y * TILE - top) + 'px)';
+        }
+        [...tiles.children].forEach(img => { if (!want.has(img.dataset.k)) img.remove(); });
+        if (pin) {
+          const p = proj(pin.lat, pin.lng, z);
+          let dx = p.x - left; if (dx < -w) dx += n * TILE; if (dx > 2 * w) dx -= n * TILE;
+          pinEl.hidden = false; pinEl.style.transform = 'translate(' + Math.round(dx) + 'px,' + Math.round(p.y - top) + 'px)';
+        } else pinEl.hidden = true;
+      }
+      const setPinAt = (clientX, clientY) => {
+        const r = view.getBoundingClientRect();
+        const c = proj(center.lat, center.lng, z);
+        const p = unproj(c.x - r.width / 2 + (clientX - r.left), c.y - r.height / 2 + (clientY - r.top), z);
+        pin = { lat: Math.round(clampLat(p.lat) * 1e3) / 1e3, lng: Math.round(p.lng * 1e3) / 1e3 };
+        place = null; draw(); showInfo(); lookupPlace();
+      };
+      // Drag to pan; a short press without movement is a tap that drops the pin.
+      let drag = null;
+      view.addEventListener('pointerdown', e => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false }; try { view.setPointerCapture(e.pointerId); } catch {} });
+      view.addEventListener('pointermove', e => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 6) drag.moved = true;
+        if (!drag.moved) return;
+        drag.x = e.clientX; drag.y = e.clientY;
+        const c = proj(center.lat, center.lng, z);
+        center = unproj(c.x - dx, c.y - dy, z); center.lat = clampLat(center.lat);
+        draw();
+      });
+      const endDrag = e => { if (!drag || e.pointerId !== drag.id) return; const wasTap = !drag.moved; drag = null; if (wasTap && e.type === 'pointerup') setPinAt(e.clientX, e.clientY); };
+      view.addEventListener('pointerup', endDrag);
+      view.addEventListener('pointercancel', endDrag);
+      const zoomBy = d => { z = Math.max(2, Math.min(18, z + d)); draw(); };
+      o.querySelector('#loczoomin').onclick = () => zoomBy(1);
+      o.querySelector('#loczoomout').onclick = () => zoomBy(-1);
+      view.addEventListener('wheel', e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1 : -1); }, { passive: false });
+      const close = () => { o.remove(); document.removeEventListener('keydown', onKey); resolve(); };
+      const onKey = e => { if (e.key === 'Escape') close(); };
+      document.addEventListener('keydown', onKey);
+      o.querySelector('#locmapcancel').onclick = close;
+      o.addEventListener('click', e => { if (e.target === o) close(); });
+      o.querySelector('#locmapconfirm').onclick = () => {
+        if (!pin) { info.innerHTML = '<span class="locnote">Tap the map to drop a pin first.</span>'; return; }
+        onConfirm(pin.lat, pin.lng, place);
+        close();
+      };
+      requestAnimationFrame(() => { draw(); showInfo(); if (pin) lookupPlace(); });
+      if (window.ResizeObserver) new ResizeObserver(() => draw()).observe(view);
+    });
+  }
+
   async function renderProfile(msg) {
     const onboarding = state.onboarding;
     shell(topBar(onboarding ? '' : '<button class="iconbtn" id="logout">Log out</button>') +
@@ -1080,7 +1317,7 @@ $('#previewclose', o).focus();
       '<label for="pdob">Date of birth <span class="labelnote">(only your age will be shown)</span></label><input id="pdob" type="date" value="' + esc(me.birthdate || '') + '">' +
       '<label for="pgender">I am</label>' + selectHtml('pgender', 'Gender', O.genders, me.gender || '', 'Choose your gender') +
       '<label for="porientation">Sexual orientation</label>' + selectHtml('porientation', 'Sexual orientation', O.sexualOrientations || [], me.sexualOrientation || '', 'Choose your sexual orientation (optional)') +
-      '<label for="pcity">Location</label><input id="pcity" type="text" maxlength="60" value="' + esc(me.city || '') + '" placeholder="e.g. South London, Croydon, New York"><div class="hint">Used to show how far away people are and to sort Discover nearest first.</div>' +
+      locationFieldHtml(me) +
       '<label>Children</label>' + chipsHtml('children', O.childrenStatus, [me.hasChildren || ''], false) +
       '<label>Relationship types I’m open to</label>' + chipsHtml('reltypes', O.relationshipTypes, me.relationshipTypes || [], true) + '<div class="hint">Pick any that fit, including ethical non-monogamy. Shown on your card.</div>' +
       '<label id="interestslabel">Interests</label>' +
@@ -1098,6 +1335,7 @@ $('#previewclose', o).focus();
     bindChips(root);
     bindInterestPicker();
     bindPromptEditor();
+    bindLocationField();
     drawPhotos();
     if ($('#logout')) $('#logout').onclick = async () => { await api.logout(); me = null; state.onboarding = false; renderWelcome(); };
     if ($('#goprefs')) $('#goprefs').onclick = () => go('prefs');
@@ -1121,7 +1359,7 @@ $('#previewclose', o).focus();
       const prompts = collectPrompts();
       if (!prompts[MANDATORY_PROMPT].trim()) { renderProfile('Please answer prompt 1, “' + promptLabel(MANDATORY_PROMPT) + '”. It’s required.'); const t = $('#pp_' + MANDATORY_PROMPT); if (t) t.focus(); return; }
       try {
-        const r = await api.updateProfile({ displayName: $('#pname').value, birthdate: $('#pdob').value || undefined, gender: $('#pgender').value || '', sexualOrientation: $('#porientation').value || '', city: $('#pcity').value, bio: $('#pbio').value, prompts, hasChildren: chipValues('children')[0] || '', relationshipTypes: chipValues('reltypes'), interests: interestDraft.slice() });
+        const r = await api.updateProfile({ displayName: $('#pname').value, birthdate: $('#pdob').value || undefined, gender: $('#pgender').value || '', sexualOrientation: $('#porientation').value || '', city: $('#pcity').value, ...locationPayload($('#pcity').value), bio: $('#pbio').value, prompts, hasChildren: chipValues('children')[0] || '', relationshipTypes: chipValues('reltypes'), interests: interestDraft.slice() });
         me = r.user; toast('Profile saved.');
         if (onboarding) go('prefs'); else renderProfile();
       } catch (err) { renderProfile(err.message); }

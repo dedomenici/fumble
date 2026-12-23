@@ -3,7 +3,7 @@ const CSP = [
   "default-src 'self'",
   "script-src 'self'",                 // all scripts are external files; no inline scripts
   "style-src 'self' 'unsafe-inline'",  // the UI uses a few inline style attributes
-  "img-src 'self' data: blob: https:", // blob: = local upload previews; https: = photos from a hosted API
+  "img-src 'self' data: blob: https: https://tile.openstreetmap.org https://*.tile.openstreetmap.org", // blob: = local upload previews; https: = photos from a hosted API
   "font-src 'self'",
   "connect-src 'self' https:",         // optional hosted API / brand.json
   "object-src 'none'",
@@ -19,7 +19,7 @@ function securityHeaders({ isProd }) {
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('X-Frame-Options', 'DENY');
     res.set('Referrer-Policy', 'no-referrer');
-    res.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()');
+    res.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self), payment=(), usb=(), interest-cohort=()');
     res.set('Cross-Origin-Opener-Policy', 'same-origin');
     res.set('X-Permitted-Cross-Domain-Policies', 'none');
     if (isProd || req.secure) res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');

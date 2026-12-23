@@ -506,3 +506,32 @@ select#pgender, select#porientation { appearance: auto; cursor: pointer; }
   -webkit-backdrop-filter: saturate(1.4) blur(12px); backdrop-filter: saturate(1.4) blur(12px); }
 .chat-head .chatmenu-wrap { z-index: 21; }
 .chat-head .chatmenu { z-index: 40; }
+
+/* ---------- Location search checker + map picker ---------- */
+.locwrap { position: relative; }
+.locresults { position: relative; z-index: 30; margin: 4px 0 0; padding: 4px; list-style: none;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow-lg); max-height: 280px; overflow-y: auto; }
+.locresults li { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 10px 12px; border-radius: 10px; cursor: pointer; font-size: 15px; }
+.locresults li[data-i]:hover, .locresults li[aria-selected="true"] { background: var(--teal-soft); }
+.locresults .loccoords { color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.locresults .locempty { color: var(--muted); cursor: default; font-size: 14px; }
+.locactions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.locstatus { margin-top: 8px; min-height: 0; }
+.locstatus:empty { display: none; }
+.locpill { display: inline-block; padding: 5px 11px; border-radius: 999px; background: var(--teal-soft); color: var(--teal-d); font-size: 13px; font-weight: 600; }
+.locnote { color: var(--muted); font-size: 13px; }
+.locmapmodal { max-width: 440px; }
+.locmapmodal h3 { margin: 0 0 4px; }
+.locmap { position: relative; height: min(52dvh, 420px); margin-top: 12px; border-radius: 16px; overflow: hidden; background: #dbe7ea;
+  touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; border: 1px solid var(--line); }
+.locmaptiles { position: absolute; inset: 0; }
+.locmaptiles img { position: absolute; left: 0; top: 0; width: 256px; height: 256px; pointer-events: none; }
+.locmappin { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+.locmappin svg { position: absolute; left: -15px; top: -39px; filter: drop-shadow(0 2px 3px rgba(15,23,42,.35)); }
+.locmapzoom { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.locmapzoom button { width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface); font-size: 22px; line-height: 1; cursor: pointer; color: var(--ink); box-shadow: var(--shadow-sm); }
+.locmapattr { position: absolute; right: 0; bottom: 0; background: rgba(255,255,255,.8); font-size: 11px; padding: 1px 6px; color: var(--muted); }
+.locmapattr a { color: inherit; }
+.locmapinfo { margin-top: 10px; min-height: 28px; }
+.locmapbtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.linkbtn { background: none; border: 0; padding: 0 2px; color: var(--teal); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }

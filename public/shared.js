@@ -66,6 +66,17 @@
     return 2 * R * Math.asin(Math.sqrt(h));
   }
 
+  // Optional lat/lng sent with a profile when the person picked a place. Returns null (none sent),
+  // { error } or { lat, lng } rounded to ~100 m (neighbourhood level).
+  function pickedCoords(b) {
+    const hasLat = b.lat !== undefined && b.lat !== null && b.lat !== '';
+    const hasLng = b.lng !== undefined && b.lng !== null && b.lng !== '';
+    if (!hasLat && !hasLng) return null;
+    const lat = Number(b.lat), lng = Number(b.lng);
+    if (!hasLat || !hasLng || typeof b.lat === 'boolean' || typeof b.lng === 'boolean' || !isFinite(lat) || !isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return fail('Please pick your location again.');
+    return { lat: Math.round(lat * 1e3) / 1e3, lng: Math.round(lng * 1e3) / 1e3 };
+  }
+
   const str = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
   // Multi-line profile text (bio, prompt answers): keep line breaks, normalise \r\n / \r to \n,
   // drop other control characters, collapse runs of blank lines, trim the ends.
@@ -123,6 +134,14 @@
       out.city = str(b.city, 60);
       const ll = locate(out.city);
       out.lat = ll ? ll[0] : null; out.lng = ll ? ll[1] : null;
+      // A location picked with the search checker or the map sends its own coordinates.
+      const picked = pickedCoords(b);
+      if (picked && picked.error) return picked;
+      if (picked) { out.lat = picked.lat; out.lng = picked.lng; }
+      else if (current && out.city === String(current.city || '') && current.lat != null && current.lng != null) {
+        // Same location text saved again: keep the coordinates chosen earlier (e.g. Greenwich, New York).
+        out.lat = current.lat; out.lng = current.lng;
+      }
     }
     if (b.bio !== undefined) out.bio = multiline(b.bio, 600);
     if (b.prompts !== undefined) {

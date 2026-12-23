@@ -26,6 +26,8 @@ async function flow(browser, url, label, shots) {
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource.*(tile\.openstreetmap|favicon)/.test(m.text()) && !((m.text().includes('401') && /\/api\/me$/.test((m.location() || {}).url || '')) || (m.text().includes('404') && /\/api\/health$/.test((m.location() || {}).url || '')))) errors.push('console: ' + m.text()); });
+  await page.evaluateOnNewDocument(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI)); });
   await unlock(page, url);
   const isStatic = label.startsWith('Static');
   if (isStatic) {
@@ -260,6 +262,62 @@ async function flow(browser, url, label, shots) {
 
   await page.click('.nav button[data-view=profile]');
   await page.waitForSelector('#profileform');
+  // Location search checker + map picker
+  {
+    const ui = await page.evaluate(() => ({ check: !!document.querySelector('#loccheck'), map: !!document.querySelector('#locmap'), me: !!document.querySelector('#locme'), label: (document.querySelector('label[for=pcity]') || {}).textContent }));
+    check('location: Check location, Choose on map and Use my location buttons beside the Location field (' + ui.label + ')', ui.check && ui.map && ui.me);
+    await page.$eval('#pcity', el => { el.value = ''; });
+    await page.click('#pcity');
+    await page.type('#pcity', 'Greenwich');
+    await sleep(900);
+    const live = await page.$$eval('#locresults li[data-i] .locname', els => els.map(e => e.textContent)).catch(() => []);
+    await page.click('#loccheck');
+    await page.waitForSelector('#locresults li[data-i]', { timeout: 8000 }).catch(() => {});
+    const opts = await page.$$eval('#locresults li[data-i] .locname', els => els.map(e => e.textContent));
+    check('location: typing Greenwich + Check location lists distinct Greenwiches (' + opts.join(' | ') + '); live suggestions: ' + live.length, opts.includes('Greenwich, London, United Kingdom') && opts.includes('Greenwich, New York, United States'));
+    const fitsList = await page.evaluate(() => { const l = document.getElementById('locresults').getBoundingClientRect(); return l.left >= 0 && l.right <= document.documentElement.clientWidth; });
+    check('location: results list fits the 390px screen', fitsList);
+    if (shots) await page.screenshot({ path: path.join(OUT, shots + '-location-results.png') });
+    const nyIdx = opts.indexOf('Greenwich, New York, United States');
+    if (nyIdx >= 0) { const sel = '#locresults li[data-i="' + nyIdx + '"]'; await page.$eval(sel, el => el.scrollIntoView({ block: 'center' })); await sleep(150); await page.click(sel); }
+    await sleep(200);
+    const picked = await page.evaluate(() => ({ v: document.getElementById('pcity').value, pill: (document.getElementById('locpill') || {}).textContent || '', hidden: document.getElementById('locresults').hidden }));
+    check('location: picking Greenwich, New York fills the field (' + picked.v + ') and shows the confirmed pill (' + picked.pill + ')', picked.v === 'Greenwich, New York' && /✓ Greenwich, New York \(43\.09, -73\.50\)/.test(picked.pill) && picked.hidden);
+    await page.click('#profileform button[type=submit]');
+    await sleep(800);
+    await page.click('.nav button[data-view=discover]'); await sleep(500);
+    await page.click('.nav button[data-view=profile]'); await page.waitForSelector('#profileform');
+    const saved = await page.evaluate(() => ({ v: document.getElementById('pcity').value, pill: (document.getElementById('locpill') || {}).textContent || '' }));
+    check('location: saved pick survives reload of the profile (' + saved.v + ', ' + saved.pill + ')', saved.v === 'Greenwich, New York' && /43\.09, -73\.50/.test(saved.pill));
+    // Choose on map
+    await page.click('#locmap');
+    await page.waitForSelector('#locmapmodal #locmapview', { timeout: 5000 }).catch(() => {});
+    await sleep(2500);
+    const m1 = await page.evaluate(() => { const m = document.getElementById('locmapmodal'); if (!m) return null; const imgs = [...m.querySelectorAll('.locmaptiles img')]; const b = m.querySelector('#locmapview').getBoundingClientRect(); const pin = m.querySelector('#locmappin'); return { tiles: imgs.length, loaded: imgs.filter(i => i.complete && i.naturalWidth > 0).length, w: Math.round(b.width), inView: b.left >= 0 && b.right <= document.documentElement.clientWidth, pin: !pin.hidden, info: m.querySelector('#locmapinfo').textContent, confirm: !!m.querySelector('#locmapconfirm') }; });
+    check('location: Choose on map opens a tile map with the pin (' + JSON.stringify(m1) + ')', !!m1 && m1.tiles > 0 && m1.pin && m1.inView && m1.confirm);
+    check('location: map tiles load from OpenStreetMap (' + (m1 ? m1.loaded + '/' + m1.tiles : 'no map') + ')', !!m1 && m1.loaded > 0);
+    if (m1) {
+      if (shots) await page.screenshot({ path: path.join(OUT, shots + '-location-map.png') });
+      const box = await (await page.$('#locmapview')).boundingBox();
+      await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.35);
+      await sleep(1500);
+      const m2 = await page.evaluate(() => { const pin = document.querySelector('#locmappin'); const v = document.querySelector('#locmapview').getBoundingClientRect(); const t = new DOMMatrixReadOnly(getComputedStyle(pin).transform); return { x: Math.round(v.left + t.m41), y: Math.round(v.top + t.m42), info: document.querySelector('#locmapinfo').textContent }; });
+      const tx = box.x + box.width * 0.3, ty = box.y + box.height * 0.35;
+      check('location: tapping the map moves the pin (' + Math.round(m2.x) + ',' + Math.round(m2.y) + ' vs tap ' + Math.round(tx) + ',' + Math.round(ty) + '; ' + m2.info.trim() + ')', Math.abs(m2.x - tx) < 4 && Math.abs(m2.y - ty) < 10);
+      await page.click('#loczoomin'); await sleep(800);
+      await page.click('#locmapconfirm');
+      await sleep(300);
+      const after = await page.evaluate(() => ({ open: !!document.getElementById('locmapmodal'), pill: (document.getElementById('locpill') || {}).textContent || '' }));
+      check('location: confirming the map pin closes the map and updates the confirmed coordinates (' + after.pill + ')', !after.open && /✓/.test(after.pill) && !/43\.09, -73\.50/.test(after.pill));
+    }
+    // Put London back so the rest of the flow is unchanged.
+    await page.$eval('#pcity', el => { el.value = ''; });
+    await page.type('#pcity', 'London');
+    await page.keyboard.press('Escape');
+    await page.click('#profileform button[type=submit]');
+    await sleep(800);
+    await page.click('.nav button[data-view=profile]'); await page.waitForSelector('#profileform');
+  }
   // View profile preview
   check('profile: View profile button near the top', !!(await page.$('#viewprofile')));
   await page.click('#viewprofile');
@@ -563,6 +621,8 @@ async function flow(browser, url, label, shots) {
   await page.waitForSelector('#ainvite');
   check('?invite=CODE still pre-fills the invite code on sign-up', (await page.$eval('#ainvite', el => el.value)) === 'ABCDE-FGHIJ');
 
+  const csp = await page.evaluate(() => window.__csp || []);
+  check('no CSP violations' + (csp.length ? ': ' + csp.join(' | ') : ''), csp.length === 0);
   check('no JavaScript errors' + (errors.length ? ': ' + errors.join(' | ') : ''), errors.length === 0);
   await ctx.close();
 }

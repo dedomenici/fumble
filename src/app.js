@@ -25,6 +25,7 @@ const sha = v => crypto.createHash('sha256').update(String(v)).digest();
 const safeEq = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
 // A throwaway hash so login takes the same time whether or not the email exists (no timing-based enumeration).
 const dummyHashPromise = hashPassword(crypto.randomBytes(16).toString('hex'));
+const { createGeocoder } = require('./geocode');
 const PROFILE_COLS = new Set(['display_name', 'birthdate', 'gender', 'city', 'lat', 'lng', 'bio', 'prompts', 'has_children', 'relationship_types', 'interests', 'sexual_orientation']);
 const PREF_EXTRA_COLS = ['pref_children', 'pref_relationship_types', 'pref_orientations'];
 
@@ -196,6 +197,8 @@ function createApp(db, opts = {}) {
       isAdmin: !!u.is_admin,
       prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types),
       prefOrientations: S.parseOrientations(u.pref_orientations),
+      // Own coordinates only (never on other people's profiles), so the map picker can show your pin.
+      lat: u.lat == null ? null : u.lat, lng: u.lng == null ? null : u.lng,
     });
   }
 
@@ -289,6 +292,23 @@ function createApp(db, opts = {}) {
   }));
 
   app.get('/api/me', requireUser(async (req, res) => res.json({ user: await meProfile(req.user) })));
+
+  // ---------- Location search checker & map pin lookup ----------
+  const geocoder = opts.geocoder || createGeocoder({ offline: opts.geocoderOffline, fetchImpl: opts.geocoderFetch });
+  lim.geocode = createLimiter({ windowMs: 60e3, max: rl.geocode || 45, message: 'You are checking locations very quickly. Please wait a moment.' });
+  app.get('/api/geocode', authenticate, limitBy(lim.geocode, userOrIp), wrap(async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (q.length < 2) return res.status(400).json({ error: 'Type at least 2 letters of a place name.' });
+    if (q.length > 100) return res.status(400).json({ error: 'That location is too long.' });
+    const r = await geocoder.search(q);
+    res.json({ query: q, results: r.results, source: r.source });
+  }));
+  app.get('/api/geocode/reverse', authenticate, limitBy(lim.geocode, userOrIp), wrap(async (req, res) => {
+    const lat = Number(req.query.lat), lng = Number(req.query.lng);
+    if (req.query.lat === undefined || req.query.lng === undefined || !isFinite(lat) || !isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return res.status(400).json({ error: 'Invalid coordinates.' });
+    const r = await geocoder.reverse(lat, lng);
+    res.json({ place: r.place, source: r.source });
+  }));
 
   // ---------- Profile & preferences ----------
   // Validates profile fields (incl. children + relationship types). Returns { error } or { cols: {column: value} }.

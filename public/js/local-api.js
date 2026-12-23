@@ -217,7 +217,8 @@
   }
   async function meProfile(u) {
     return Object.assign(await publicProfile(u), { email: u.email, birthdate: u.birthdate, prefs: S.parsePrefs(u.prefs), profileComplete: S.profileComplete(u, u.photos.length), isAdmin: !!u.is_admin,
-      prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types), prefOrientations: S.parseOrientations(u.pref_orientations) });
+      prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types), prefOrientations: S.parseOrientations(u.pref_orientations),
+      lat: u.lat == null ? null : u.lat, lng: u.lng == null ? null : u.lng });
   }
   const prefsRow = u => Object.assign({}, u, { prefs: JSON.stringify(u.prefs || {}) });
 
@@ -279,6 +280,21 @@
     },
     async logout() { db.session = null; save(); return { ok: true }; },
     async me() { try { return { user: await meProfile(me()) }; } catch { return { user: null }; } },
+
+    // Static preview: location search uses the built-in place list (no internet lookups).
+    async geocode(q) {
+      me();
+      const query = String(q || '').trim().slice(0, 100);
+      if (query.length < 2) throw err(400, 'Type at least 2 letters of a place name.');
+      return { query, results: window.FUMBLE_PLACES.searchLocal(query, 8), source: 'builtin' };
+    },
+    async reverseGeocode(lat, lng) {
+      me();
+      lat = Number(lat); lng = Number(lng);
+      if (!isFinite(lat) || !isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) throw err(400, 'Invalid coordinates.');
+      const near = window.FUMBLE_PLACES.nearestLocal(lat, lng);
+      return { place: near && near.distanceKm <= 40 ? near : null, source: 'builtin' };
+    },
 
     async updateProfile(body) {
       const u = me();
