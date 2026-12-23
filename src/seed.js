@@ -43,6 +43,10 @@ async function insertProfile(db, p, email, passwordHash) {
     [email, passwordHash, p.key, p.name, p.birthdate, p.gender, p.city, ll[0], ll[1], p.bio || '',
      JSON.stringify(p.prompts || {}), JSON.stringify(p.prefs || {}), p.hasChildren || '', JSON.stringify(p.relationshipTypes || []), JSON.stringify(p.interests || []), now()]);
   if (p.sexualOrientation) await db.run('UPDATE users SET sexual_orientation = ? WHERE id = ?', [p.sexualOrientation, r.id]);
+  await db.run(
+    'UPDATE users SET smokes = ?, drinks = ?, drugs = ?, religious = ?, political_views = ?, violent_sexual_offence = ? WHERE id = ?',
+    [p.smokes || '', p.drinks || '', p.drugs || '', p.religious || '', p.politicalViews || '', p.violentSexualOffence || 'no', r.id]
+  );
   await addPhoto(db, r.id, p.key + '.jpg', 0, demoCaption(p.key, 0));
   if (fs.existsSync(path.join(DEMO_DIR, p.key + '-2.jpg'))) await addPhoto(db, r.id, p.key + '-2.jpg', 1, demoCaption(p.key, 1));
   return r.id;
@@ -127,6 +131,29 @@ async function refreshDemoOrientations(db) {
       "UPDATE users SET sexual_orientation = ? WHERE " + DEMO_WHERE + " AND demo_key = ? AND (sexual_orientation IS NULL OR sexual_orientation = '')",
       [p.sexualOrientation, p.key]);
     updated += r.changes || 0;
+  }
+  return updated;
+}
+
+// Demo profiles seeded before lifestyle / political / safety fields existed still have them empty.
+// Backfill only where still unset, and only for seeded demo accounts (never touches real users).
+async function refreshDemoLifestyle(db) {
+  let updated = 0;
+  for (const p of [VIEWER, ...PROFILES]) {
+    for (const [col, val] of [
+      ['smokes', p.smokes || ''],
+      ['drinks', p.drinks || ''],
+      ['drugs', p.drugs || ''],
+      ['religious', p.religious || ''],
+      ['political_views', p.politicalViews || ''],
+      ['violent_sexual_offence', p.violentSexualOffence || 'no'],
+    ]) {
+      if (!val) continue;
+      const r = await db.run(
+        `UPDATE users SET ${col} = ? WHERE ` + DEMO_WHERE + ` AND demo_key = ? AND (${col} IS NULL OR ${col} = '')`,
+        [val, p.key]);
+      updated += r.changes || 0;
+    }
   }
   return updated;
 }
@@ -230,6 +257,7 @@ async function syncDemoRoster(db) {
   await refreshDemoTraits(db);
   await refreshDemoInterests(db);
   await refreshDemoOrientations(db);
+  await refreshDemoLifestyle(db);
   return { present: true, added, refreshed };
 }
 
@@ -283,4 +311,4 @@ async function syncDemoRosterIfStale(db) {
   return r;
 }
 
-module.exports = { DEMO_WHERE, refreshDemoOrientations, refreshDemoCaptions, replaceSmokeTestCartoons, seed, seedIfEmpty, refreshDemoTraits, refreshDemoInterests, welcomeNewUser, demoStatus, clearDemo, syncDemoRoster, syncDemoRosterIfStale };
+module.exports = { DEMO_WHERE, refreshDemoOrientations, refreshDemoLifestyle, refreshDemoCaptions, replaceSmokeTestCartoons, seed, seedIfEmpty, refreshDemoTraits, refreshDemoInterests, welcomeNewUser, demoStatus, clearDemo, syncDemoRoster, syncDemoRosterIfStale };

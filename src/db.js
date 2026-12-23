@@ -90,6 +90,18 @@ const ADDED_COLUMNS = [
   // Reversible unmatch: an unmatched match (and its chat) is hidden, and can be restored with Undo.
   ['matches', 'unmatched_at', 'TEXT'],
   ['matches', 'unmatched_by', 'INTEGER'],
+  // Lifestyle, political views & safety disclosure (profile) and matching Discover preferences.
+  ['users', 'smokes', "TEXT NOT NULL DEFAULT ''"],
+  ['users', 'drinks', "TEXT NOT NULL DEFAULT ''"],
+  ['users', 'drugs', "TEXT NOT NULL DEFAULT ''"],
+  ['users', 'religious', "TEXT NOT NULL DEFAULT ''"],
+  ['users', 'political_views', "TEXT NOT NULL DEFAULT ''"],
+  ['users', 'violent_sexual_offence', "TEXT NOT NULL DEFAULT ''"],
+  ['users', 'pref_smokes', "TEXT NOT NULL DEFAULT 'any'"],
+  ['users', 'pref_drinks', "TEXT NOT NULL DEFAULT 'any'"],
+  ['users', 'pref_drugs', "TEXT NOT NULL DEFAULT 'any'"],
+  ['users', 'pref_religious', "TEXT NOT NULL DEFAULT 'any'"],
+  ['users', 'pref_politics', "TEXT NOT NULL DEFAULT '[]'"],
 ];
 
 const CHAT_PHOTO_TTL_MS = 24 * 60 * 60e3;

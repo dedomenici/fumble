@@ -31,6 +31,82 @@
     return '<select id="' + id + '" aria-label="' + esc(label) + '"><option value="">' + esc(placeholder) + '</option>' +
       options.map(o => '<option value="' + esc(o.id) + '"' + (o.id === value ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') + '</select>';
   }
+  function selectOptionsHtml(id, label, options, value) {
+    const v = value == null ? '' : String(value);
+    return '<select id="' + esc(id) + '" aria-label="' + esc(label) + '">' +
+      options.map(o => '<option value="' + esc(o.id) + '"' + (String(o.id) === v ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') + '</select>';
+  }
+  const normalizeYesNoPref = v => (v === 'yes' || v === 'no' ? v : 'any');
+  const politicalLabel = id => ((O.politicalViews || []).find(p => p.id === id) || { label: id }).label;
+  function politicsPrefChipsHtml(groupName, selected) {
+    const arr = Array.isArray(selected) ? selected.filter(x => x && x !== 'any') : [];
+    const active = arr.length ? arr : ['any'];
+    return chipsHtml(groupName, O.politicalViewsPrefs || [
+      { id: 'any', label: "Don't care" },
+      { id: 'left', label: 'Left' },
+      { id: 'centre', label: 'Centre' },
+      { id: 'right', label: 'Right' },
+      { id: 'anarchist', label: 'Anarchist' },
+    ], active, true);
+  }
+  function bindPoliticsPref(container, groupName) {
+    const btns = [...(container || root).querySelectorAll('[data-chips="' + groupName + '"] .chip')];
+    btns.forEach(ch => ch.addEventListener('click', () => {
+      const pressed = ch.getAttribute('aria-pressed') === 'true';
+      if (ch.dataset.val === 'any') {
+        ch.setAttribute('aria-pressed', 'true');
+        btns.forEach(c => { if (c !== ch) c.setAttribute('aria-pressed', 'false'); });
+      } else {
+        const anyBtn = btns.find(c => c.dataset.val === 'any');
+        if (pressed) {
+          if (anyBtn) anyBtn.setAttribute('aria-pressed', 'false');
+        } else {
+          const remaining = btns.some(c => c.dataset.val !== 'any' && c.getAttribute('aria-pressed') === 'true');
+          if (!remaining && anyBtn) anyBtn.setAttribute('aria-pressed', 'true');
+        }
+      }
+    }));
+  }
+  function readPoliticsPref(container, groupName) {
+    const vals = [...(container || root).querySelectorAll('[data-chips="' + groupName + '"] .chip[aria-pressed="true"]')].map(c => c.dataset.val);
+    return vals.filter(v => v && v !== 'any');
+  }
+  function lookingForLifestyleHtml(prefix, u) {
+    const opts = O.yesNoPref || [{ id: 'any', label: "Don't mind" }, { id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }];
+    return '<div class="lifestyle-grid">' +
+      '<div class="field-item"><label for="' + prefix + 'children">Do they have children?</label>' + selectOptionsHtml(prefix + 'children', 'Do they have children?', opts, normalizeYesNoPref(u && u.prefChildren)) + '</div>' +
+      '<div class="field-item"><label for="' + prefix + 'smokes">Do they smoke?</label>' + selectOptionsHtml(prefix + 'smokes', 'Do they smoke?', opts, normalizeYesNoPref(u && u.prefSmokes)) + '</div>' +
+      '<div class="field-item"><label for="' + prefix + 'drinks">Do they drink?</label>' + selectOptionsHtml(prefix + 'drinks', 'Do they drink?', opts, normalizeYesNoPref(u && u.prefDrinks)) + '</div>' +
+      '<div class="field-item"><label for="' + prefix + 'drugs">Do they use drugs?</label>' + selectOptionsHtml(prefix + 'drugs', 'Do they use drugs?', opts, normalizeYesNoPref(u && u.prefDrugs)) + '</div>' +
+      '<div class="field-item"><label for="' + prefix + 'religious">Are they religious?</label>' + selectOptionsHtml(prefix + 'religious', 'Are they religious?', opts, normalizeYesNoPref(u && u.prefReligious)) + '</div>' +
+      '</div>' +
+      '<label>Political views</label>' + politicsPrefChipsHtml(prefix + 'politics', (u && u.prefPolitics) || []) +
+      '<div class="hint">Tap one or more views, or leave on Don’t care to see everyone.</div>';
+  }
+  function readLookingForLifestyle(prefix, container) {
+    const q = sel => (container || root).querySelector(sel);
+    const val = id => normalizeYesNoPref((q('#' + prefix + id) || {}).value);
+    return {
+      prefChildren: val('children'),
+      prefSmokes: val('smokes'),
+      prefDrinks: val('drinks'),
+      prefDrugs: val('drugs'),
+      prefReligious: val('religious'),
+      prefPolitics: readPoliticsPref(container || root, prefix + 'politics'),
+    };
+  }
+  function activeDiscoverFilters(u) {
+    const parts = [];
+    const yn = (v, label) => { if (v === 'yes') parts.push(label + ': Yes'); else if (v === 'no') parts.push(label + ': No'); };
+    yn(normalizeYesNoPref(u && u.prefChildren), 'Children');
+    yn(normalizeYesNoPref(u && u.prefSmokes), 'Smoking');
+    yn(normalizeYesNoPref(u && u.prefDrinks), 'Drinking');
+    yn(normalizeYesNoPref(u && u.prefDrugs), 'Drugs');
+    yn(normalizeYesNoPref(u && u.prefReligious), 'Religion');
+    const pol = Array.isArray(u && u.prefPolitics) ? u.prefPolitics.filter(x => x && x !== 'any') : [];
+    if (pol.length) parts.push('Politics: ' + pol.map(politicalLabel).join(', '));
+    return parts;
+  }
   // Saved "interested in" values (incl. legacy women / men) -> chips in the "Looking for: gender types" picker.
   function genderPrefSelection(list) {
     const legacy = { women: 'woman', men: 'man' };
@@ -84,8 +160,18 @@
   // Compact badges for a Discover card: children status + relationship types the person is open to.
   function traitBadgesHtml(c) {
     const b = [];
+    if (c.violentSexualOffence === 'yes') b.push('<span class="badge safety-notice">Disclosed violent or sexual offence conviction</span>');
     if (c.hasChildren === 'yes') b.push('<span class="badge kids">Has children</span>');
     else if (c.hasChildren === 'no') b.push('<span class="badge kids">No children</span>');
+    if (c.smokes === 'yes') b.push('<span class="badge kids">Smokes</span>');
+    else if (c.smokes === 'no') b.push('<span class="badge kids">Non-smoker</span>');
+    if (c.drinks === 'yes') b.push('<span class="badge kids">Drinks</span>');
+    else if (c.drinks === 'no') b.push('<span class="badge kids">Doesn’t drink</span>');
+    if (c.drugs === 'yes') b.push('<span class="badge kids">Uses drugs</span>');
+    else if (c.drugs === 'no') b.push('<span class="badge kids">No drugs</span>');
+    if (c.religious === 'yes') b.push('<span class="badge kids">Religious</span>');
+    else if (c.religious === 'no') b.push('<span class="badge kids">Not religious</span>');
+    if (c.politicalViews && c.politicalViews !== 'prefer_not') b.push('<span class="badge kids">' + esc(politicalLabel(c.politicalViews)) + '</span>');
     (c.relationshipTypes || []).forEach(id => b.push('<span class="badge rel">' + esc(relLabel(id)) + '</span>'));
     return b.length ? '<div class="badges traitbadges">' + b.join('') + '</div>' : '';
   }
@@ -269,38 +355,48 @@
     wrap.setAttribute('aria-label', 'Discover filters');
     wrap.innerHTML = '<div class="sheet children-filter-sheet">' +
       '<h2>Discover filters</h2>' +
-      childrenPrefSectionHtml(me && me.prefChildren, { id: 'discover-children-pref', heading: 'Children — who you want to see' }) +
+      '<p class="hint" style="margin-top:-6px">Choose who you want to see in Discover.</p>' +
+      lookingForLifestyleHtml('df-', me) +
       '<div class="sheetbtns">' +
+      '<button type="button" class="btn ghost small" id="dfilter-reset">Reset</button>' +
       '<button type="button" class="btn ghost small" id="dfilter-allprefs">All preferences</button>' +
-      '<button type="button" class="btn small" id="dfilter-close">Done</button>' +
+      '<button type="button" class="btn primary small" id="dfilter-apply">Apply</button>' +
       '</div></div>';
     document.body.appendChild(wrap);
+    bindChips(wrap);
+    bindPoliticsPref(wrap, 'df-politics');
     const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); };
     const onKey = e => { if (e.key === 'Escape') close(); };
     document.addEventListener('keydown', onKey);
     wrap.addEventListener('click', e => { if (e.target === wrap) close(); });
-    wrap.querySelector('#dfilter-close').onclick = close;
     wrap.querySelector('#dfilter-allprefs').onclick = () => { close(); go('prefs'); };
-    bindChildrenPref(wrap, async val => {
-      if (me && normalizeChildrenPref(me.prefChildren) === val) { close(); return; }
+    const applyFilters = async payload => {
       try {
-        const r = await api.updatePreferences({ prefChildren: val });
+        const r = await api.updatePreferences(payload);
         if (me) {
           if (r.prefs) me.prefs = r.prefs;
-          me.prefChildren = r.prefChildren !== undefined ? r.prefChildren : val;
+          if (r.prefChildren !== undefined) me.prefChildren = r.prefChildren;
+          if (r.prefSmokes !== undefined) me.prefSmokes = r.prefSmokes;
+          if (r.prefDrinks !== undefined) me.prefDrinks = r.prefDrinks;
+          if (r.prefDrugs !== undefined) me.prefDrugs = r.prefDrugs;
+          if (r.prefReligious !== undefined) me.prefReligious = r.prefReligious;
+          if (r.prefPolitics !== undefined) me.prefPolitics = r.prefPolitics;
         }
         close();
-        toast(childrenPrefToast(val));
+        toast('Filters updated.');
         renderDiscover();
-      } catch (err) { toast(err.message || 'Could not save filter.'); }
-    });
+      } catch (err) { toast(err.message || 'Could not save filters.'); }
+    };
+    wrap.querySelector('#dfilter-apply').onclick = () => applyFilters(readLookingForLifestyle('df-', wrap));
+    wrap.querySelector('#dfilter-reset').onclick = () => applyFilters({ prefChildren: 'any', prefSmokes: 'any', prefDrinks: 'any', prefDrugs: 'any', prefReligious: 'any', prefPolitics: [] });
   }
 
   async function renderDiscover() {
-    const pc = normalizeChildrenPref(me && me.prefChildren);
+    const active = activeDiscoverFilters(me);
+    const pillText = active.length === 0 ? 'Everyone' : (active.length === 1 ? active[0] : active.length + ' active');
     const filterBar = '<div class="discover-filters" id="discover-filters">' +
-      '<button type="button" class="filter-pill' + (pc !== 'any' ? ' active' : '') + '" id="discover-children-btn" aria-haspopup="dialog">' +
-      '<span class="filter-pill-k">Children:</span> <strong id="discover-children-val">' + esc(childrenPrefShort(pc)) + '</strong> <span aria-hidden="true">▾</span>' +
+      '<button type="button" class="filter-pill' + (active.length ? ' active' : '') + '" id="discover-children-btn" aria-haspopup="dialog">' +
+      '<span class="filter-pill-k">Filters:</span> <strong id="discover-children-val">' + esc(pillText) + '</strong> <span aria-hidden="true">▾</span>' +
       '</button></div>';
     shell(topBar('<button class="iconbtn" id="toprefs">Preferences</button>') + filterBar + '<div id="deckwrap"><p class="hint">Finding people…</p></div>', { nav: true });
     $('#toprefs').onclick = () => go('prefs');
@@ -1801,44 +1897,71 @@ $('#previewclose', o).focus();
 
   async function renderProfile(msg) {
     const onboarding = state.onboarding;
+    const p = me.prefs || O.defaultPrefs;
+    const ynStatus = O.yesNoStatus || [{ id: '', label: 'Prefer not to say' }, { id: 'no', label: 'No' }, { id: 'yes', label: 'Yes' }];
+    const polStatus = O.politicalViews || [{ id: '', label: 'Prefer not to say' }, { id: 'left', label: 'Left' }, { id: 'centre', label: 'Centre' }, { id: 'right', label: 'Right' }, { id: 'anarchist', label: 'Anarchist' }];
+    const normOwn = v => (v === 'prefer_not' ? '' : (v || ''));
     shell(topBar(onboarding ? '' : '<button class="iconbtn" id="logout">Log out</button>') +
       '<h2 class="section-title">' + (onboarding ? 'Make yourself at home' : 'Your profile') + '</h2>' +
-      (onboarding ? '<p class="hint">Add a photo and a few details, then set your preferences.</p>' : '') +
+      (onboarding ? '<p class="hint">Tell people a bit about you, then pick who you’re looking for.</p>' : '') +
       '<div class="profilerow"><button type="button" class="btn small viewprofile" id="viewprofile"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg> View profile</button><span class="hint">See your card as others see it.</span></div>' +
-      '<h3 style="margin-top:14px">Photos</h3><p class="hint">Up to 5. The first one is your main photo. Drag photos to reorder, or use Crop to re-frame. Add a comment under any photo and it shows on that photo.</p><div class="photos" id="photos"></div>' +
       '<input type="file" id="photofile" accept="image/*" hidden>' +
       '<form id="profileform" novalidate>' +
+      '<section class="profile-part" id="profile-about-you" aria-labelledby="part-about-you-h">' +
+      '<div class="part-header"><span class="part-step">Part 1</span><h3 class="part-heading" id="part-about-you-h">About you</h3></div>' +
+      '<h4 class="sub-heading">Photos</h4><p class="hint">Up to 5. The first one is your main photo. Drag photos to reorder, or use Crop to re-frame. Add a comment under any photo and it shows on that photo.</p><div class="photos" id="photos"></div>' +
       '<label for="pname">Display name</label><input id="pname" type="text" maxlength="40" value="' + esc(me.displayName) + '">' +
       '<label for="pdob">Date of birth <span class="labelnote">(only your age will be shown)</span></label><input id="pdob" type="date" value="' + esc(me.birthdate || '') + '">' +
       '<label for="pgender">I am</label>' + selectHtml('pgender', 'Gender', O.genders, me.gender || '', 'Choose your gender') +
       '<label for="porientation">Sexual orientation</label>' + selectHtml('porientation', 'Sexual orientation', O.sexualOrientations || [], me.sexualOrientation || '', 'Choose your sexual orientation (optional)') +
       locationFieldHtml(me) +
-      '<label>Do you have children?</label>' + chipsHtml('children', O.childrenStatus, [me.hasChildren || ''], false) + '<div class="hint">Your own status, shown on your profile card.</div>' +
+      '<div class="lifestyle-grid">' +
+      '<div class="field-item"><label for="phaschildren">Do you have children?</label>' + selectOptionsHtml('phaschildren', 'Do you have children?', O.childrenStatus || ynStatus, normOwn(me.hasChildren)) + '</div>' +
+      '<div class="field-item"><label for="psmokes">Do you smoke?</label>' + selectOptionsHtml('psmokes', 'Do you smoke?', ynStatus, normOwn(me.smokes)) + '</div>' +
+      '<div class="field-item"><label for="pdrinks">Do you drink?</label>' + selectOptionsHtml('pdrinks', 'Do you drink?', ynStatus, normOwn(me.drinks)) + '</div>' +
+      '<div class="field-item"><label for="pdrugs">Do you use drugs?</label>' + selectOptionsHtml('pdrugs', 'Do you use drugs?', ynStatus, normOwn(me.drugs)) + '</div>' +
+      '<div class="field-item"><label for="preligious">Are you religious?</label>' + selectOptionsHtml('preligious', 'Are you religious?', ynStatus, normOwn(me.religious)) + '</div>' +
+      '<div class="field-item"><label for="ppolitics">Political views</label>' + selectOptionsHtml('ppolitics', 'Political views', polStatus, normOwn(me.politicalViews)) + '</div>' +
+      '</div>' +
+      '<div class="safety-field" id="offence-field">' +
+      '<label>Have you ever been convicted of a violent or sexual offence?</label>' +
+      chipsHtml('offence', O.offenceStatus || [{ id: 'no', label: 'No' }, { id: 'yes', label: 'Yes' }], me.violentSexualOffence ? [me.violentSexualOffence] : [], false) +
+      '<div class="hint">If you select Yes, a notice is shown on your profile card and to moderators.</div>' +
+      '</div>' +
       '<label>Relationship types I’m open to</label>' + chipsHtml('reltypes', O.relationshipTypes, me.relationshipTypes || [], true) + '<div class="hint">Pick any that fit, including ethical non-monogamy. Shown on your card.</div>' +
       '<label id="interestslabel">Interests</label>' +
       '<div class="hint" id="interestshint">Pick from the list or add your own (up to ' + INTEREST_LIMIT + '). They show as bubbles at the bottom of your profile, and people can tap them to find others who share them.</div>' +
       '<div class="interestpicker" id="interestpicker"></div>' +
       '<div class="interestadd"><input type="text" id="interestinput" maxlength="32" placeholder="Add your own interest" aria-label="Add your own interest" autocomplete="off"><button type="button" class="btn small" id="interestaddbtn">Add</button></div>' +
       '<div class="error" id="interesterror" role="alert" hidden></div>' +
-      '<label for="pbio">About you</label><textarea id="pbio" maxlength="600" placeholder="A few honest sentences. No need to be clever.">' + esc(me.bio || '') + '</textarea>' +
+      '<label for="pbio">Bio</label><textarea id="pbio" maxlength="600" placeholder="A few honest sentences. No need to be clever.">' + esc(me.bio || '') + '</textarea>' +
       promptEditorHtml(me.prompts) +
+      '</section>' +
+      '<section class="profile-part" id="profile-looking-for" aria-labelledby="part-looking-for-h">' +
+      '<div class="part-header"><span class="part-step">Part 2</span><h3 class="part-heading" id="part-looking-for-h">Looking for</h3></div>' +
+      '<label>Gender types</label>' + chipsHtml('interested', O.genderPrefs, genderPrefSelection(p.interestedIn), true) + '<div class="hint">Pick any that fit, or choose Everyone to see everyone.</div>' +
+      '<label>Sexual orientations</label>' + chipsHtml('preforient', O.sexualOrientations || [], me.prefOrientations || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
+      '<label>Relationship types</label>' + chipsHtml('prefrel', O.relationshipTypes, me.prefRelationshipTypes || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
+      lookingForLifestyleHtml('lf-', me) +
+      '<label for="pagemin">Age range: <span id="pagelabel">' + p.ageMin + ' – ' + p.ageMax + '</span></label>' +
+      '<div class="range-row"><span>18</span><input id="pagemin" type="range" min="18" max="99" value="' + p.ageMin + '" aria-label="Minimum age"><input id="pagemax" type="range" min="18" max="99" value="' + p.ageMax + '" aria-label="Maximum age"><span>99</span></div>' +
+      '<label>What I hope to find</label>' + chipsHtml('looking', O.lookingFor, p.lookingFor || [], true) + '<div class="hint">Leave empty to see everyone.</div>' +
+      '<label>Distance</label>' + chipsHtml('distance', O.distances.map(d => ({ id: d.km, label: d.label })), [p.maxDistanceKm || 0], false) +
+      '</section>' +
       (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') +
-      '<div style="margin-top:20px"><button class="btn primary block" type="submit">' + (onboarding ? 'Save and set preferences' : 'Save profile') + '</button></div>' +
+      '<div style="margin-top:20px"><button class="btn primary block" type="submit">' + (onboarding ? 'Save and start looking' : 'Save profile') + '</button></div>' +
       '</form>' +
-      (onboarding ? '' : '<div class="profile-children-pref-wrap">' + childrenPrefSectionHtml(me.prefChildren || 'any', { id: 'profile-children-pref', heading: 'Children — who you want to see' }) + '</div><div style="margin-top:12px"><button class="btn ghost block" id="goprefs">All preferences</button></div>') +
+      (onboarding ? '' : '<div style="margin-top:12px"><button class="btn ghost block" id="goprefs">Preferences only</button></div>') +
       settingsHtml(), { nav: !onboarding });
     bindChips(root);
-    if (!onboarding) {
-      const pcp = $('#profile-children-pref');
-      bindChildrenPref(pcp, async val => {
-        try {
-          const r = await api.updatePreferences({ prefChildren: val });
-          if (r.prefs) me.prefs = r.prefs;
-          me.prefChildren = r.prefChildren !== undefined ? r.prefChildren : val;
-          toast(childrenPrefToast(me.prefChildren));
-        } catch (err) { toast(err.message || 'Could not save preference.'); }
-      });
-    }
+    bindPoliticsPref(root, 'lf-politics');
+    $$('[data-chips="interested"] .chip').forEach(ch => ch.addEventListener('click', () => {
+      const all = $$('[data-chips="interested"] .chip');
+      if (ch.dataset.val === 'everyone' && ch.getAttribute('aria-pressed') === 'true') all.forEach(c => { if (c !== ch) c.setAttribute('aria-pressed', 'false'); });
+      else if (ch.dataset.val !== 'everyone' && ch.getAttribute('aria-pressed') === 'true') all.forEach(c => { if (c.dataset.val === 'everyone') c.setAttribute('aria-pressed', 'false'); });
+    }));
+    const updAge = () => { let a = +$('#pagemin').value, b = +$('#pagemax').value; $('#pagelabel').textContent = Math.min(a, b) + ' – ' + Math.max(a, b); };
+    $('#pagemin').oninput = updAge; $('#pagemax').oninput = updAge;
     bindInterestPicker();
     bindPromptEditor();
     bindLocationField();
@@ -1864,10 +1987,51 @@ $('#previewclose', o).focus();
       e.preventDefault();
       const prompts = collectPrompts();
       if (!prompts[MANDATORY_PROMPT].trim()) { renderProfile('Please answer prompt 1, “' + promptLabel(MANDATORY_PROMPT) + '”. It’s required.'); const t = $('#pp_' + MANDATORY_PROMPT); if (t) t.focus(); return; }
+      const a = +$('#pagemin').value, b = +$('#pagemax').value;
+      const lf = readLookingForLifestyle('lf-', root);
       try {
-        const r = await api.updateProfile({ displayName: $('#pname').value, birthdate: $('#pdob').value || undefined, gender: $('#pgender').value || '', sexualOrientation: $('#porientation').value || '', city: $('#pcity').value, ...locationPayload($('#pcity').value), bio: $('#pbio').value, prompts, hasChildren: chipValues('children')[0] || '', relationshipTypes: chipValues('reltypes'), interests: interestDraft.slice() });
-        me = r.user; toast('Profile saved.');
-        if (onboarding) go('prefs'); else renderProfile();
+        const r = await api.updateProfile({
+          displayName: $('#pname').value,
+          birthdate: $('#pdob').value || undefined,
+          gender: $('#pgender').value || '',
+          sexualOrientation: $('#porientation').value || '',
+          city: $('#pcity').value,
+          ...locationPayload($('#pcity').value),
+          bio: $('#pbio').value,
+          prompts,
+          hasChildren: $('#phaschildren').value || '',
+          smokes: $('#psmokes').value || '',
+          drinks: $('#pdrinks').value || '',
+          drugs: $('#pdrugs').value || '',
+          religious: $('#preligious').value || '',
+          politicalViews: $('#ppolitics').value || '',
+          violentSexualOffence: chipValues('offence')[0] || '',
+          relationshipTypes: chipValues('reltypes'),
+          interests: interestDraft.slice(),
+        });
+        const pr = await api.updatePreferences({
+          interestedIn: chipValues('interested').length ? chipValues('interested') : ['everyone'],
+          ageMin: Math.min(a, b),
+          ageMax: Math.max(a, b),
+          lookingFor: chipValues('looking'),
+          maxDistanceKm: Number(chipValues('distance')[0] || 0),
+          prefRelationshipTypes: chipValues('prefrel'),
+          prefOrientations: chipValues('preforient'),
+          ...lf,
+        });
+        me = Object.assign(r.user, {
+          prefs: pr.prefs,
+          prefChildren: pr.prefChildren,
+          prefSmokes: pr.prefSmokes,
+          prefDrinks: pr.prefDrinks,
+          prefDrugs: pr.prefDrugs,
+          prefReligious: pr.prefReligious,
+          prefPolitics: pr.prefPolitics,
+          prefRelationshipTypes: pr.prefRelationshipTypes,
+          prefOrientations: pr.prefOrientations,
+        });
+        toast('Profile saved.');
+        if (onboarding) { state.onboarding = false; go('discover'); } else renderProfile();
       } catch (err) { renderProfile(err.message); }
     };
   }
@@ -2057,7 +2221,7 @@ $('#previewclose', o).focus();
       '<label>Sexual orientations</label>' + chipsHtml('preforient', O.sexualOrientations || [], me.prefOrientations || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
       '<label>Relationship types</label>' + chipsHtml('prefrel', O.relationshipTypes, me.prefRelationshipTypes || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
       '</fieldset>' +
-      childrenPrefSectionHtml(me.prefChildren || 'any', { id: 'children-pref-section', heading: 'Children — who you want to see' }) +
+      '<fieldset class="lookingfor"><legend>Lifestyle &amp; views</legend>' + lookingForLifestyleHtml('pref-', me) + '</fieldset>' +
       '<label for="agemin">Age range: <span id="agelabel">' + p.ageMin + ' – ' + p.ageMax + '</span></label>' +
       '<div class="range-row"><span>18</span><input id="agemin" type="range" min="18" max="99" value="' + p.ageMin + '" aria-label="Minimum age"><input id="agemax" type="range" min="18" max="99" value="' + p.ageMax + '" aria-label="Maximum age"><span>99</span></div>' +
       '<label>What I hope to find</label>' + chipsHtml('looking', O.lookingFor, p.lookingFor || [], true) + '<div class="hint">Leave empty to see everyone.</div>' +
@@ -2066,7 +2230,7 @@ $('#previewclose', o).focus();
       '<div style="margin-top:22px"><button class="btn primary block" type="submit">' + (state.onboarding ? 'Save and start looking' : 'Save preferences') + '</button></div>' +
       '</form>', { nav: !state.onboarding });
     bindChips(root);
-    bindChildrenPref(root);
+    bindPoliticsPref(root, 'pref-politics');
     // "Everyone" is exclusive of the other interested-in chips.
     $$('[data-chips="interested"] .chip').forEach(ch => ch.addEventListener('click', () => {
       const all = $$('[data-chips="interested"] .chip');
@@ -2079,9 +2243,15 @@ $('#previewclose', o).focus();
       e.preventDefault();
       const a = +$('#agemin').value, b = +$('#agemax').value;
       try {
-        const r = await api.updatePreferences({ interestedIn: chipValues('interested').length ? chipValues('interested') : ['everyone'], ageMin: Math.min(a, b), ageMax: Math.max(a, b), lookingFor: chipValues('looking'), maxDistanceKm: Number(chipValues('distance')[0] || 0), prefChildren: childrenPrefSelected(root), prefRelationshipTypes: chipValues('prefrel'), prefOrientations: chipValues('preforient') });
+        const lf = readLookingForLifestyle('pref-', root);
+        const r = await api.updatePreferences({ interestedIn: chipValues('interested').length ? chipValues('interested') : ['everyone'], ageMin: Math.min(a, b), ageMax: Math.max(a, b), lookingFor: chipValues('looking'), maxDistanceKm: Number(chipValues('distance')[0] || 0), prefRelationshipTypes: chipValues('prefrel'), prefOrientations: chipValues('preforient'), ...lf });
         me.prefs = r.prefs;
         if (r.prefChildren !== undefined) me.prefChildren = r.prefChildren;
+        if (r.prefSmokes !== undefined) me.prefSmokes = r.prefSmokes;
+        if (r.prefDrinks !== undefined) me.prefDrinks = r.prefDrinks;
+        if (r.prefDrugs !== undefined) me.prefDrugs = r.prefDrugs;
+        if (r.prefReligious !== undefined) me.prefReligious = r.prefReligious;
+        if (r.prefPolitics !== undefined) me.prefPolitics = r.prefPolitics;
         if (r.prefRelationshipTypes !== undefined) me.prefRelationshipTypes = r.prefRelationshipTypes;
         if (r.prefOrientations !== undefined) me.prefOrientations = r.prefOrientations; toast('Preferences saved.');
         state.onboarding = false;
@@ -2298,7 +2468,7 @@ $('#previewclose', o).focus();
       try { data = await api.adminUsers(state.modQuery || ''); } catch (e) { if (e.status === 403) { toast('Admins only.'); return go('discover'); } toast(e.message); return; }
       const list = $('#modlist'); if (!list) return;
       list.innerHTML = '<p class="hint">' + data.users.length + ' of ' + data.total + ' users</p>' + data.users.map(u =>
-        '<button class="thread moduser" data-uid="' + u.id + '"><img src="' + esc(photo(u)) + '" alt=""><div class="t-body"><div class="t-name">' + esc(u.name || '(no name)') + (u.isAdmin ? ' <span class="pill">Admin</span>' : '') + (u.isDemo ? ' <span class="pill">Demo</span>' : '') + (u.modUnread ? ' <span class="pill">' + u.modUnread + ' reply</span>' : '') + '</div>' +
+        '<button class="thread moduser" data-uid="' + u.id + '"><img src="' + esc(photo(u)) + '" alt=""><div class="t-body"><div class="t-name">' + esc(u.name || '(no name)') + (u.isAdmin ? ' <span class="pill">Admin</span>' : '') + (u.isDemo ? ' <span class="pill">Demo</span>' : '') + (u.violentSexualOffence === 'yes' ? ' <span class="pill danger">Offence disclosed</span>' : '') + (u.modUnread ? ' <span class="pill">' + u.modUnread + ' reply</span>' : '') + '</div>' +
         '<div class="t-last">' + esc(u.email) + '</div><div class="t-last hint">Invited by: ' + esc(u.invitedByName || '—') + ' · ' + u.matchCount + ' matches · ' + u.messageCount + ' messages</div></div></button>').join('');
       $$('[data-uid]', list).forEach(b => b.onclick = () => { state.modUser = Number(b.dataset.uid); renderModUser(state.modUser); });
     };
@@ -2362,7 +2532,8 @@ $('#previewclose', o).focus();
     const box = $('#moddetail'); if (!box) return;
     const prefs = u.preferences || {};
     const prompts = promptEntries(u.prompts).map(([k, v]) => '<div class="prompt"><div class="q">' + esc(promptLabel(k)) + '</div><div class="a">' + esc(v) + '</div></div>').join('');
-    box.innerHTML = '<h2 class="section-title">' + esc(u.name || '(no name)') + (u.isAdmin ? ' <span class="pill">Admin</span>' : '') + '</h2>' +
+    box.innerHTML = '<h2 class="section-title">' + esc(u.name || '(no name)') + (u.isAdmin ? ' <span class="pill">Admin</span>' : '') + (u.violentSexualOffence === 'yes' ? ' <span class="pill danger">Offence disclosed</span>' : '') + '</h2>' +
+      (u.violentSexualOffence === 'yes' ? '<div class="mod-safety-alert" role="alert"><strong>Safety disclosure:</strong> This user answered <strong>Yes</strong> to having been convicted of a violent or sexual offence.</div>' : '') +
       '<div class="photostrip">' + (u.photos.length ? u.photos.map(p => '<img src="' + esc(p.url) + '" alt="Photo of ' + esc(u.name) + '">').join('') : '<p class="hint">No photos.</p>') + '</div>' +
       '<dl class="kv"><dt>Email</dt><dd>' + esc(u.email) + '</dd><dt>Age</dt><dd>' + esc(u.age == null ? '—' : u.age) + '</dd><dt>Location</dt><dd>' + esc(u.location || '—') + '</dd>' +
       '<dt>Gender</dt><dd>' + esc(u.gender ? genderLabel(u.gender) : '—') + '</dd><dt>Invited by</dt><dd>' + esc(u.invitedByName || '—') + '</dd><dt>Joined</dt><dd>' + esc(fmtDate(u.createdAt)) + '</dd>' +

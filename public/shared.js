@@ -152,9 +152,13 @@
     return { value: out };
   }
 
-  // ---------- Children & relationship types ----------
+  // ---------- Children, lifestyle, political views, safety & relationship types ----------
   const CHILDREN_STATUS = ['', 'no', 'yes'];
+  const LIFESTYLE_STATUS = ['', 'no', 'yes', 'prefer_not'];
   const CHILDREN_PREFS = ['any', 'no', 'yes'];
+  const POLITICAL_CHOICES = ['left', 'centre', 'right', 'anarchist'];
+  const POLITICAL_STATUS = ['', 'prefer_not', ...POLITICAL_CHOICES];
+  const OFFENCE_STATUS = ['', 'no', 'yes'];
   const relIds = () => ids(O.relationshipTypes || []);
   // Stored JSON text (or an array) -> clean, de-duplicated list of known relationship type ids.
   function parseRelTypes(raw) {
@@ -164,7 +168,27 @@
     return [...new Set(a.filter(x => relIds().includes(x)))];
   }
   const hasChildrenOf = u => (u && CHILDREN_STATUS.includes(u.has_children) ? u.has_children : '');
+  const smokesOf = u => (u && LIFESTYLE_STATUS.includes(u.smokes) ? u.smokes : '');
+  const drinksOf = u => (u && LIFESTYLE_STATUS.includes(u.drinks) ? u.drinks : '');
+  const drugsOf = u => (u && LIFESTYLE_STATUS.includes(u.drugs) ? u.drugs : '');
+  const religiousOf = u => (u && LIFESTYLE_STATUS.includes(u.religious) ? u.religious : '');
+  const politicalViewsOf = u => (u && POLITICAL_STATUS.includes(u.political_views) ? u.political_views : '');
+  const violentSexualOffenceOf = u => (u && OFFENCE_STATUS.includes(u.violent_sexual_offence) ? u.violent_sexual_offence : '');
   const prefChildrenOf = u => (u && CHILDREN_PREFS.includes(u.pref_children) ? u.pref_children : 'any');
+  const prefSmokesOf = u => (u && CHILDREN_PREFS.includes(u.pref_smokes) ? u.pref_smokes : 'any');
+  const prefDrinksOf = u => (u && CHILDREN_PREFS.includes(u.pref_drinks) ? u.pref_drinks : 'any');
+  const prefDrugsOf = u => (u && CHILDREN_PREFS.includes(u.pref_drugs) ? u.pref_drugs : 'any');
+  const prefReligiousOf = u => (u && CHILDREN_PREFS.includes(u.pref_religious) ? u.pref_religious : 'any');
+  function parsePrefPolitics(raw) {
+    let a = raw;
+    if (a == null || a === '' || a === 'any') return [];
+    if (typeof raw === 'string') {
+      try { a = JSON.parse(raw); } catch { a = [raw]; }
+    }
+    if (typeof a === 'string') a = (a === '' || a === 'any') ? [] : [a];
+    if (!Array.isArray(a)) return [];
+    return [...new Set(a.filter(x => POLITICAL_CHOICES.includes(x)))];
+  }
 
   // Validate a relationship-type list from a request. Returns { value } or { error }.
   function validateRelTypes(v, what) {
@@ -172,7 +196,7 @@
     if (v.some(x => typeof x !== 'string' || !relIds().includes(x))) return fail('Please choose ' + what + ' from the list.');
     return { value: [...new Set(v)] };
   }
-  // Profile fields: hasChildren, relationshipTypes (camelCase, or snake_case).
+  // Profile fields: hasChildren, smokes, drinks, drugs, religious, politicalViews, violentSexualOffence, relationshipTypes.
   function validateProfileExtras(b) {
     const out = {};
     const hc = b.hasChildren !== undefined ? b.hasChildren : b.has_children;
@@ -180,6 +204,31 @@
       const v = hc == null ? '' : hc;
       if (typeof v !== 'string' || !CHILDREN_STATUS.includes(v)) return fail('Please pick a children option from the list.');
       out.has_children = v;
+    }
+    for (const [camel, snake, label] of [
+      ['smokes', 'smokes', 'smoking'],
+      ['drinks', 'drinks', 'drinking'],
+      ['drugs', 'drugs', 'drugs'],
+      ['religious', 'religious', 'religion'],
+    ]) {
+      const raw = b[camel] !== undefined ? b[camel] : b[snake];
+      if (raw !== undefined) {
+        const v = raw == null ? '' : raw;
+        if (typeof v !== 'string' || !LIFESTYLE_STATUS.includes(v)) return fail('Please pick a ' + label + ' option from the list.');
+        out[snake] = v;
+      }
+    }
+    const pv = b.politicalViews !== undefined ? b.politicalViews : b.political_views;
+    if (pv !== undefined) {
+      const v = pv == null ? '' : pv;
+      if (typeof v !== 'string' || !POLITICAL_STATUS.includes(v)) return fail('Please pick a political views option from the list.');
+      out.political_views = v;
+    }
+    const vo = b.violentSexualOffence !== undefined ? b.violentSexualOffence : b.violent_sexual_offence;
+    if (vo !== undefined) {
+      const v = vo == null ? '' : vo;
+      if (typeof v !== 'string' || !OFFENCE_STATUS.includes(v)) return fail('Please choose Yes or No.');
+      out.violent_sexual_offence = v;
     }
     const rt = b.relationshipTypes !== undefined ? b.relationshipTypes : b.relationship_types;
     if (rt !== undefined) {
@@ -189,14 +238,49 @@
     }
     return { value: out };
   }
-  // Preference fields: prefChildren, prefRelationshipTypes (camelCase, or snake_case).
+  // Preference fields: prefChildren, prefSmokes, prefDrinks, prefDrugs, prefReligious, prefPolitics, prefRelationshipTypes.
   function validatePrefExtras(b) {
     const out = {};
-    const pc = b.prefChildren !== undefined ? b.prefChildren : b.pref_children;
-    if (pc !== undefined) {
-      const v = pc == null || pc === '' ? 'any' : pc;
-      if (typeof v !== 'string' || !CHILDREN_PREFS.includes(v)) return fail('Please pick a children preference from the list.');
-      out.pref_children = v;
+    for (const [camel, snake, label] of [
+      ['prefChildren', 'pref_children', 'children'],
+      ['prefSmokes', 'pref_smokes', 'smoking'],
+      ['prefDrinks', 'pref_drinks', 'drinking'],
+      ['prefDrugs', 'pref_drugs', 'drugs'],
+      ['prefReligious', 'pref_religious', 'religion'],
+    ]) {
+      const raw = b[camel] !== undefined ? b[camel] : b[snake];
+      if (raw !== undefined) {
+        const v = raw == null || raw === '' ? 'any' : raw;
+        if (typeof v !== 'string' || !CHILDREN_PREFS.includes(v)) return fail('Please pick a ' + label + ' preference from the list.');
+        out[snake] = v;
+      }
+    }
+    const pp = b.prefPolitics !== undefined ? b.prefPolitics : b.pref_politics;
+    if (pp !== undefined) {
+      if (pp == null || pp === '' || pp === 'any') {
+        out.pref_politics = '[]';
+      } else if (typeof pp === 'string') {
+        let parsed = pp;
+        if (pp.startsWith('[')) { try { parsed = JSON.parse(pp); } catch { return fail('Please pick political views from the list.'); } }
+        if (Array.isArray(parsed)) {
+          if (parsed.length === 1 && parsed[0] === 'any') out.pref_politics = '[]';
+          else {
+            const cleaned = parsed.filter(x => x !== 'any');
+            if (cleaned.some(x => typeof x !== 'string' || !POLITICAL_CHOICES.includes(x))) return fail('Please pick political views from the list.');
+            out.pref_politics = JSON.stringify([...new Set(cleaned)]);
+          }
+        } else if (POLITICAL_CHOICES.includes(parsed)) {
+          out.pref_politics = JSON.stringify([parsed]);
+        } else {
+          return fail('Please pick political views from the list.');
+        }
+      } else if (Array.isArray(pp)) {
+        const cleaned = pp.filter(x => x !== 'any' && x !== '');
+        if (cleaned.some(x => typeof x !== 'string' || !POLITICAL_CHOICES.includes(x))) return fail('Please pick political views from the list.');
+        out.pref_politics = JSON.stringify([...new Set(cleaned)]);
+      } else {
+        return fail('Please pick political views from the list.');
+      }
     }
     const pr = b.prefRelationshipTypes !== undefined ? b.prefRelationshipTypes : b.pref_relationship_types;
     if (pr !== undefined) {
@@ -241,11 +325,19 @@
   //  - pref_children 'no'  -> hide people who have children
   //  - pref_children 'yes' -> only people who have children
   //  - pref_relationship_types non-empty -> candidate must be open to at least one of them
+  function matchesYesNoPref(pref, val) {
+    if (pref === 'no' && val === 'yes') return false;
+    if (pref === 'yes' && val !== 'yes') return false;
+    return true;
+  }
   function matchesExtras(v, c) {
-    const pc = prefChildrenOf(v);
-    const cc = hasChildrenOf(c);
-    if (pc === 'no' && cc === 'yes') return false;
-    if (pc === 'yes' && cc !== 'yes') return false;
+    if (!matchesYesNoPref(prefChildrenOf(v), hasChildrenOf(c))) return false;
+    if (!matchesYesNoPref(prefSmokesOf(v), smokesOf(c))) return false;
+    if (!matchesYesNoPref(prefDrinksOf(v), drinksOf(c))) return false;
+    if (!matchesYesNoPref(prefDrugsOf(v), drugsOf(c))) return false;
+    if (!matchesYesNoPref(prefReligiousOf(v), religiousOf(c))) return false;
+    const wantPol = parsePrefPolitics(v && v.pref_politics);
+    if (wantPol.length && !wantPol.includes(politicalViewsOf(c))) return false;
     const want = parseRelTypes(v && v.pref_relationship_types);
     if (want.length) {
       const theirs = parseRelTypes(c && c.relationship_types);
@@ -432,5 +524,5 @@
     return { value: t };
   }
 
-  return { cleanPhotoCaption, PHOTO_CAPTION_MAX, ageFrom, locate, distanceKm, orderDiscover, locationKey, validateSignup, validateProfile, validatePrefs, parsePrefs, compatible, profileComplete, promptEntries, validatePrompts, MANDATORY_PROMPT, parseRelTypes, orientationOf, parseOrientations, validateOrientation, validatePrefOrientations, hasChildrenOf, prefChildrenOf, validateProfileExtras, validatePrefExtras, matchesExtras, cleanInterest, interestKey, parseInterests, validateInterests, hasInterest };
+  return { cleanPhotoCaption, PHOTO_CAPTION_MAX, ageFrom, locate, distanceKm, orderDiscover, locationKey, validateSignup, validateProfile, validatePrefs, parsePrefs, compatible, profileComplete, promptEntries, validatePrompts, MANDATORY_PROMPT, parseRelTypes, orientationOf, parseOrientations, validateOrientation, validatePrefOrientations, hasChildrenOf, smokesOf, drinksOf, drugsOf, religiousOf, politicalViewsOf, violentSexualOffenceOf, prefChildrenOf, prefSmokesOf, prefDrinksOf, prefDrugsOf, prefReligiousOf, parsePrefPolitics, validateProfileExtras, validatePrefExtras, matchesExtras, cleanInterest, interestKey, parseInterests, validateInterests, hasInterest };
 });

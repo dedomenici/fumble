@@ -26,8 +26,8 @@ const safeEq = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
 // A throwaway hash so login takes the same time whether or not the email exists (no timing-based enumeration).
 const dummyHashPromise = hashPassword(crypto.randomBytes(16).toString('hex'));
 const { createGeocoder } = require('./geocode');
-const PROFILE_COLS = new Set(['display_name', 'birthdate', 'gender', 'city', 'lat', 'lng', 'bio', 'prompts', 'has_children', 'relationship_types', 'interests', 'sexual_orientation']);
-const PREF_EXTRA_COLS = ['pref_children', 'pref_relationship_types', 'pref_orientations'];
+const PROFILE_COLS = new Set(['display_name', 'birthdate', 'gender', 'city', 'lat', 'lng', 'bio', 'prompts', 'has_children', 'smokes', 'drinks', 'drugs', 'religious', 'political_views', 'violent_sexual_offence', 'relationship_types', 'interests', 'sexual_orientation']);
+const PREF_EXTRA_COLS = ['pref_children', 'pref_smokes', 'pref_drinks', 'pref_drugs', 'pref_religious', 'pref_politics', 'pref_relationship_types', 'pref_orientations'];
 
 function createApp(db, opts = {}) {
   const app = express();
@@ -185,7 +185,8 @@ function createApp(db, opts = {}) {
     return {
       id: u.id, displayName: u.display_name, age: S.ageFrom(u.birthdate), gender: u.gender, city: u.city,
       bio: u.bio, prompts: parseJson(u.prompts, {}), lookingFor: S.parsePrefs(u.prefs).lookingFor,
-      hasChildren: S.hasChildrenOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types),
+      hasChildren: S.hasChildrenOf(u), smokes: S.smokesOf(u), drinks: S.drinksOf(u), drugs: S.drugsOf(u), religious: S.religiousOf(u), politicalViews: S.politicalViewsOf(u), violentSexualOffence: S.violentSexualOffenceOf(u),
+      relationshipTypes: S.parseRelTypes(u.relationship_types),
       sexualOrientation: S.orientationOf(u),
       interests: S.parseInterests(u.interests),
       photos: await photosOf(u.id),
@@ -197,7 +198,8 @@ function createApp(db, opts = {}) {
       email: u.email, birthdate: u.birthdate, prefs: S.parsePrefs(u.prefs),
       profileComplete: S.profileComplete(u, photos.length),
       isAdmin: !!u.is_admin,
-      prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types),
+      prefChildren: S.prefChildrenOf(u), prefSmokes: S.prefSmokesOf(u), prefDrinks: S.prefDrinksOf(u), prefDrugs: S.prefDrugsOf(u), prefReligious: S.prefReligiousOf(u), prefPolitics: S.parsePrefPolitics(u.pref_politics),
+      prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types),
       prefOrientations: S.parseOrientations(u.pref_orientations),
       // Own coordinates only (never on other people's profiles), so the map picker can show your pin.
       lat: u.lat == null ? null : u.lat, lng: u.lng == null ? null : u.lng,
@@ -377,13 +379,13 @@ function createApp(db, opts = {}) {
     res.json({ user, prefs: user.prefs });
   }));
 
-  app.get('/api/me/preferences', requireUser(async (req, res) => res.json({ prefs: S.parsePrefs(req.user.prefs), prefChildren: S.prefChildrenOf(req.user), prefRelationshipTypes: S.parseRelTypes(req.user.pref_relationship_types), prefOrientations: S.parseOrientations(req.user.pref_orientations) })));
+  app.get('/api/me/preferences', requireUser(async (req, res) => res.json({ prefs: S.parsePrefs(req.user.prefs), prefChildren: S.prefChildrenOf(req.user), prefSmokes: S.prefSmokesOf(req.user), prefDrinks: S.prefDrinksOf(req.user), prefDrugs: S.prefDrugsOf(req.user), prefReligious: S.prefReligiousOf(req.user), prefPolitics: S.parsePrefPolitics(req.user.pref_politics), prefRelationshipTypes: S.parseRelTypes(req.user.pref_relationship_types), prefOrientations: S.parseOrientations(req.user.pref_orientations) })));
   app.put('/api/me/preferences', requireUser(async (req, res) => {
     const v = prefsUpdate(req.body || {}, req.user);
     if (v.error) return res.status(400).json({ error: v.error });
     await applyUserUpdate(req.user.id, Object.assign({ prefs: JSON.stringify(v.prefs) }, v.cols));
     const u = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
-    res.json({ prefs: v.prefs, prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types), prefOrientations: S.parseOrientations(u.pref_orientations) });
+    res.json({ prefs: v.prefs, prefChildren: S.prefChildrenOf(u), prefSmokes: S.prefSmokesOf(u), prefDrinks: S.prefDrinksOf(u), prefDrugs: S.prefDrugsOf(u), prefReligious: S.prefReligiousOf(u), prefPolitics: S.parsePrefPolitics(u.pref_politics), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types), prefOrientations: S.parseOrientations(u.pref_orientations) });
   }));
 
   // ---------- Photos ----------
@@ -1000,8 +1002,10 @@ function createApp(db, opts = {}) {
     return {
       id: u.id, email: u.email, name: u.display_name, displayName: u.display_name, age: S.ageFrom(u.birthdate), birthdate: u.birthdate,
       gender: u.gender, location: u.city, city: u.city, bio: u.bio, prompts: parseJson(u.prompts, {}), preferences: S.parsePrefs(u.prefs),
-      hasChildren: S.hasChildrenOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types),
-      prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types),
+      hasChildren: S.hasChildrenOf(u), smokes: S.smokesOf(u), drinks: S.drinksOf(u), drugs: S.drugsOf(u), religious: S.religiousOf(u), politicalViews: S.politicalViewsOf(u), violentSexualOffence: S.violentSexualOffenceOf(u),
+      relationshipTypes: S.parseRelTypes(u.relationship_types),
+      prefChildren: S.prefChildrenOf(u), prefSmokes: S.prefSmokesOf(u), prefDrinks: S.prefDrinksOf(u), prefDrugs: S.prefDrugsOf(u), prefReligious: S.prefReligiousOf(u), prefPolitics: S.parsePrefPolitics(u.pref_politics),
+      prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types),
       sexualOrientation: S.orientationOf(u), prefOrientations: S.parseOrientations(u.pref_orientations),
       interests: S.parseInterests(u.interests),
       photos, isAdmin: !!u.is_admin, isDemo: !!u.is_demo,

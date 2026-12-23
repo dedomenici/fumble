@@ -153,16 +153,29 @@ async function flow(browser, url, label, shots) {
   check('profile: interests picked + custom added once (' + picked.join(', ') + ')', JSON.stringify(picked) === JSON.stringify(['Film & cinema', 'Books', 'pottery classes']) && !!(await page.$('#profileform')));
   const tile = await page.$eval('#photos .ph[data-id]', el => { const b = el.getBoundingClientRect(); return b.width / b.height; });
   check('profile setup: photo tiles are 3:4 portrait (' + tile.toFixed(3) + ')', Math.abs(tile - 3 / 4) < 0.03);
+  // Verify two-part Profile setup: Part 1 About you + Part 2 Looking for
+  const parts = await page.evaluate(() => ({
+    aboutH: (document.querySelector('#profile-about-you .part-heading') || {}).textContent || '',
+    lookingH: (document.querySelector('#profile-looking-for .part-heading') || {}).textContent || '',
+    ownSelects: ['#phaschildren', '#psmokes', '#pdrinks', '#pdrugs', '#preligious', '#ppolitics'].every(s => !!document.querySelector('#profile-about-you ' + s)),
+    offenceLabel: (document.querySelector('#offence-field label') || {}).textContent || '',
+    offenceBtns: [...document.querySelectorAll('[data-chips=offence] .chip')].map(c => c.textContent),
+    lfSelects: ['#lf-children', '#lf-smokes', '#lf-drinks', '#lf-drugs', '#lf-religious'].every(s => !!document.querySelector('#profile-looking-for ' + s)),
+    lfPolitics: [...document.querySelectorAll('[data-chips="lf-politics"] .chip')].map(c => c.textContent),
+    orient: [...document.querySelectorAll('#profile-looking-for [data-chips=preforient] .chip')].map(c => c.textContent),
+    genders: [...document.querySelectorAll('#profile-looking-for [data-chips=interested] .chip')].map(c => c.textContent),
+  }));
+  check('profile setup: split into Part 1 "About you" and Part 2 "Looking for"', parts.aboutH === 'About you' && parts.lookingH === 'Looking for');
+  check('About you: all 6 lifestyle/political dropdowns + violent/sexual offence Yes/No click box present', parts.ownSelects && /violent or sexual offence/i.test(parts.offenceLabel) && parts.offenceBtns.includes('Yes') && parts.offenceBtns.includes('No'));
+  check('Looking for: all 5 dropdowns + Political views click boxes (' + parts.lfPolitics.join(' / ') + ') + Sexual orientations', parts.lfSelects && parts.lfPolitics.includes("Don't care") && parts.lfPolitics.includes('Anarchist') && parts.orient.includes('Spectrasexual') && parts.genders.includes('Spectragender'));
+  await page.select('#psmokes', 'no');
+  await page.select('#pdrinks', 'yes');
+  await page.select('#pdrugs', 'no');
+  await page.select('#preligious', 'no');
+  await page.select('#ppolitics', 'left');
+  await page.click('[data-chips=offence] .chip[data-val=no]');
   if (shots) await page.screenshot({ path: path.join(OUT, shots + '-profile.png'), fullPage: true });
   await page.click('#profileform button[type=submit]');
-  await page.waitForSelector('#prefsform');
-  check('profile saved, preferences next', true);
-  const lf = await page.evaluate(() => ({ labels: [...document.querySelectorAll('#prefsform .lookingfor label')].map(l => l.textContent), orient: [...document.querySelectorAll('[data-chips=preforient] .chip')].map(c => c.textContent), genders: [...document.querySelectorAll('[data-chips=interested] .chip')].map(c => c.textContent), chLegend: (document.querySelector('#children-pref-section legend') || {}).textContent || '', chOpts: [...document.querySelectorAll('#children-pref-section .pref-opt strong')].map(el => el.textContent) }));
-  check('Looking for: includes Sexual orientations chips (' + lf.labels.join(' / ') + ')', lf.labels.includes('Sexual orientations') && lf.orient.includes('Spectrasexual') && lf.genders.includes('Spectragender'));
-  check('Preferences: dedicated "Children — who you want to see" section (' + lf.chOpts.join(' / ') + ')', lf.chLegend === 'Children — who you want to see' && lf.chOpts.includes('Everyone') && lf.chOpts.includes('People without children') && lf.chOpts.includes('People with children'));
-  await page.click('[data-chips=preforient] .chip[data-val=bisexual]');
-  await page.click('[data-chips=preforient] .chip[data-val=bisexual]'); // back to Everyone
-  await page.click('#prefsform button[type=submit]');
   await page.waitForSelector('.deck .card.top, .empty');
   const first = await page.$eval('.card.top .name', el => el.textContent).catch(() => '');
   check('discover deck shows candidates (first: ' + first.trim() + ')', /Maya|Jonah/.test(first));
@@ -659,47 +672,67 @@ async function flow(browser, url, label, shots) {
     }
   }
 
-  // Children visibility filter: Discover filter sheet + Profile separation
+  // Lifestyle & political filters: Profile About you / Looking for persistence + Discover Filters sheet
   await page.click('.nav button[data-view=profile]');
-  await page.waitForSelector('#profile-children-pref');
-  const profKids = await page.evaluate(() => ({
-    ownLabel: [...document.querySelectorAll('#profileform label')].some(l => /Do you have children?/.test(l.textContent)),
-    prefLegend: (document.querySelector('#profile-children-pref legend') || {}).textContent || '',
-    prefCount: document.querySelectorAll('#profile-children-pref .pref-opt').length,
+  await page.waitForSelector('#profile-looking-for');
+  const profSaved = await page.evaluate(() => ({
+    smokes: (document.querySelector('#psmokes') || {}).value,
+    drugs: (document.querySelector('#pdrugs') || {}).value,
+    politics: (document.querySelector('#ppolitics') || {}).value,
+    offence: ((document.querySelector('[data-chips=offence] .chip[aria-pressed="true"]') || {}).dataset || {}).val || '',
   }));
-  check('profile: separates "Do you have children?" from "Children — who you want to see"', profKids.ownLabel && profKids.prefLegend === 'Children — who you want to see' && profKids.prefCount === 3);
+  check('profile: About you lifestyle, politics & offence answer persist (' + JSON.stringify(profSaved) + ')', profSaved.smokes === 'no' && profSaved.drugs === 'no' && profSaved.politics === 'left' && profSaved.offence === 'no');
 
   await page.click('.nav button[data-view=discover]');
   await page.waitForSelector('#discover-children-btn');
   await page.click('#discover-children-btn');
-  await page.waitForSelector('#discover-children-modal .pref-opt[data-val=yes]');
-  // Switch to "People with children" -> every visible card must have "Has children"
-  await page.click('#discover-children-modal .pref-opt[data-val=yes]');
-  await page.waitForFunction(() => !document.getElementById('discover-children-modal') && (document.getElementById('discover-children-val') || {}).textContent === 'With children', { timeout: 6000 });
+  await page.waitForSelector('#discover-children-modal #df-children');
+  // Filter: Children = Yes -> every visible card must have "Has children"
+  await page.select('#df-children', 'yes');
+  await page.click('#dfilter-apply');
+  await page.waitForFunction(() => !document.getElementById('discover-children-modal') && (document.getElementById('discover-children-val') || {}).textContent === 'Children: Yes', { timeout: 6000 });
   await page.waitForSelector('.deck .card.top, .empty');
   const onlyParentsOk = await page.evaluate(() => {
     const cards = [...document.querySelectorAll('.deck .card')];
     return cards.length > 0 && cards.every(c => [...c.querySelectorAll('.badge.kids')].some(b => b.textContent === 'Has children'));
   });
-  check('discover filter: "People with children" shows only profiles with children', onlyParentsOk);
-  // Switch to "People without children" -> no visible card may have "Has children"
+  check('discover filter: Children = Yes shows only profiles with children', onlyParentsOk);
+  // Filter: Children = No -> no visible card may have "Has children"
   await page.click('#discover-children-btn');
-  await page.waitForSelector('#discover-children-modal .pref-opt[data-val=no]');
-  await page.click('#discover-children-modal .pref-opt[data-val=no]');
-  await page.waitForFunction(() => !document.getElementById('discover-children-modal') && (document.getElementById('discover-children-val') || {}).textContent === 'Without children', { timeout: 6000 });
+  await page.waitForSelector('#discover-children-modal #df-children');
+  await page.select('#df-children', 'no');
+  await page.click('#dfilter-apply');
+  await page.waitForFunction(() => !document.getElementById('discover-children-modal') && (document.getElementById('discover-children-val') || {}).textContent === 'Children: No', { timeout: 6000 });
   await page.waitForSelector('.deck .card.top, .empty');
   const noParentsOk = await page.evaluate(() => {
     const cards = [...document.querySelectorAll('.deck .card')];
     return cards.length > 0 && cards.every(c => ![...c.querySelectorAll('.badge.kids')].some(b => b.textContent === 'Has children'));
   });
-  check('discover filter: "People without children" hides profiles with children', noParentsOk);
-  // Switch back to "Everyone"
+  check('discover filter: Children = No hides profiles with children', noParentsOk);
+  // Filter: Drugs = Yes + Political views = Anarchist -> only anarchist drug users
   await page.click('#discover-children-btn');
-  await page.waitForSelector('#discover-children-modal .pref-opt[data-val=any]');
-  await page.click('#discover-children-modal .pref-opt[data-val=any]');
+  await page.waitForSelector('#discover-children-modal #df-drugs');
+  await page.select('#df-children', 'any');
+  await page.select('#df-drugs', 'yes');
+  await page.click('#discover-children-modal [data-chips="df-politics"] .chip[data-val=anarchist]');
+  await page.click('#dfilter-apply');
+  await page.waitForFunction(() => !document.getElementById('discover-children-modal') && /2 active/.test((document.getElementById('discover-children-val') || {}).textContent || ''), { timeout: 6000 });
+  await page.waitForSelector('.deck .card.top, .empty');
+  const anarchDrugsOk = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('.deck .card')];
+    return cards.length > 0 && cards.every(c => {
+      const bs = [...c.querySelectorAll('.badge.kids')].map(b => b.textContent);
+      return bs.includes('Uses drugs') && bs.includes('Anarchist');
+    });
+  });
+  check('discover filter: Drugs = Yes + Political views = Anarchist filters accurately', anarchDrugsOk);
+  // Reset restores Everyone
+  await page.click('#discover-children-btn');
+  await page.waitForSelector('#dfilter-reset');
+  await page.click('#dfilter-reset');
   await page.waitForFunction(() => !document.getElementById('discover-children-modal') && (document.getElementById('discover-children-val') || {}).textContent === 'Everyone', { timeout: 6000 });
   await page.waitForSelector('.deck .card.top, .empty');
-  check('discover filter: "Everyone" restores the full deck', !!(await page.$('.deck .card.top')));
+  check('discover filter: Reset restores the full deck', !!(await page.$('.deck .card.top')));
 
   // Invites tab: simple share card
   await page.click('.nav button[data-view=invites]');

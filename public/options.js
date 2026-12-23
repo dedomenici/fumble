@@ -76,13 +76,42 @@
     // Children: the user's own status (profile) and what they want to see (dating preferences).
     childrenStatus: [
       { id: '', label: 'Prefer not to say' },
-      { id: 'no', label: 'No children' },
-      { id: 'yes', label: 'Have children' },
+      { id: 'no', label: 'No' },
+      { id: 'yes', label: 'Yes' },
     ],
     childrenPrefs: [
       { id: 'any', label: 'Everyone', hint: 'Show profiles of people with or without children' },
       { id: 'no', label: 'People without children', hint: 'Hide profiles of people with children' },
       { id: 'yes', label: 'People with children', hint: 'Only show profiles of people with children' },
+    ],
+    // Lifestyle & values (profile) and matching "Looking for" preferences.
+    yesNoStatus: [
+      { id: '', label: 'Prefer not to say' },
+      { id: 'no', label: 'No' },
+      { id: 'yes', label: 'Yes' },
+    ],
+    yesNoPref: [
+      { id: 'any', label: "Don't mind" },
+      { id: 'yes', label: 'Yes' },
+      { id: 'no', label: 'No' },
+    ],
+    politicalViews: [
+      { id: '', label: 'Prefer not to say' },
+      { id: 'left', label: 'Left' },
+      { id: 'centre', label: 'Centre' },
+      { id: 'right', label: 'Right' },
+      { id: 'anarchist', label: 'Anarchist' },
+    ],
+    politicalViewsPrefs: [
+      { id: 'any', label: "Don't care" },
+      { id: 'left', label: 'Left' },
+      { id: 'centre', label: 'Centre' },
+      { id: 'right', label: 'Right' },
+      { id: 'anarchist', label: 'Anarchist' },
+    ],
+    offenceStatus: [
+      { id: 'no', label: 'No' },
+      { id: 'yes', label: 'Yes' },
     ],
     // Relationship types someone is open to / seeking. Ethical non-monogamy is listed prominently.
     relationshipTypes: [

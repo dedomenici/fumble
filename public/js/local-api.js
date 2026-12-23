@@ -60,11 +60,30 @@
     const demoTraits = Object.fromEntries([D.viewer, ...D.profiles].map(p => [p.key, p]));
     for (const u of db.users) {
       if (u.has_children == null) u.has_children = '';
+      if (u.smokes == null) u.smokes = '';
+      if (u.drinks == null) u.drinks = '';
+      if (u.drugs == null) u.drugs = '';
+      if (u.religious == null) u.religious = '';
+      if (u.political_views == null) u.political_views = '';
+      if (u.violent_sexual_offence == null) u.violent_sexual_offence = '';
+      if (u.pref_smokes == null) u.pref_smokes = 'any';
+      if (u.pref_drinks == null) u.pref_drinks = 'any';
+      if (u.pref_drugs == null) u.pref_drugs = 'any';
+      if (u.pref_religious == null) u.pref_religious = 'any';
+      if (!Array.isArray(u.pref_politics)) u.pref_politics = S.parsePrefPolitics(u.pref_politics);
       if (u.pref_children == null) u.pref_children = 'any';
       if (u.relationship_types == null) u.relationship_types = [];
       if (u.pref_relationship_types == null) u.pref_relationship_types = [];
       const t = u.is_demo && u.demo_key && demoTraits[u.demo_key];
       if (t && u.has_children === '' && !(u.relationship_types || []).length) { u.has_children = t.hasChildren || ''; u.relationship_types = (t.relationshipTypes || []).slice(); }
+      if (t && isDemoAccount(u)) {
+        if (!u.smokes && t.smokes) u.smokes = t.smokes;
+        if (!u.drinks && t.drinks) u.drinks = t.drinks;
+        if (!u.drugs && t.drugs) u.drugs = t.drugs;
+        if (!u.religious && t.religious) u.religious = t.religious;
+        if (!u.political_views && t.politicalViews) u.political_views = t.politicalViews;
+        if (!u.violent_sexual_offence) u.violent_sexual_offence = t.violentSexualOffence || 'no';
+      }
       // Demo profiles saved before interests existed get their seed interests (only while empty). Real accounts are never touched.
       if (u.interests == null) u.interests = [];
       if (t && isDemoAccount(u) && !(u.interests || []).length && (t.interests || []).length) u.interests = t.interests.slice();
@@ -115,7 +134,7 @@
       id, email, password_hash: pwHash, is_demo: isDemo ? 1 : 0, demo_key: p.key || null,
       display_name: p.name || '', birthdate: p.birthdate || null, gender: p.gender || null, city: p.city || '',
       lat: ll ? ll[0] : null, lng: ll ? ll[1] : null, bio: p.bio || '',       prompts: p.prompts || {}, prefs: p.prefs || {}, invite_quota: 5, is_admin: 0, invited_by_user_id: null,
-      has_children: p.hasChildren || '', relationship_types: (p.relationshipTypes || []).slice(), pref_children: 'any', pref_relationship_types: [], interests: (p.interests || []).slice(), sexual_orientation: p.sexualOrientation || '', pref_orientations: [],
+      has_children: p.hasChildren || '', smokes: p.smokes || '', drinks: p.drinks || '', drugs: p.drugs || '', religious: p.religious || '', political_views: p.politicalViews || '', violent_sexual_offence: p.violentSexualOffence || (isDemo ? 'no' : ''), relationship_types: (p.relationshipTypes || []).slice(), pref_children: 'any', pref_smokes: 'any', pref_drinks: 'any', pref_drugs: 'any', pref_religious: 'any', pref_politics: [], pref_relationship_types: [], interests: (p.interests || []).slice(), sexual_orientation: p.sexualOrientation || '', pref_orientations: [],
       photos: p.key ? demoPhotos(p.key, p.photos || 1) : [], created_at: now(),
     };
   }
@@ -214,11 +233,11 @@
   async function publicProfile(u) {
     return { id: u.id, displayName: u.display_name, age: S.ageFrom(u.birthdate), gender: u.gender, city: u.city, bio: u.bio,
       prompts: clone(u.prompts || {}), lookingFor: S.parsePrefs(u.prefs).lookingFor,
-      hasChildren: S.hasChildrenOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types), sexualOrientation: S.orientationOf(u), interests: S.parseInterests(u.interests), photos: await photosOf(u) };
+      hasChildren: S.hasChildrenOf(u), smokes: S.smokesOf(u), drinks: S.drinksOf(u), drugs: S.drugsOf(u), religious: S.religiousOf(u), politicalViews: S.politicalViewsOf(u), violentSexualOffence: S.violentSexualOffenceOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types), sexualOrientation: S.orientationOf(u), interests: S.parseInterests(u.interests), photos: await photosOf(u) };
   }
   async function meProfile(u) {
     return Object.assign(await publicProfile(u), { email: u.email, birthdate: u.birthdate, prefs: S.parsePrefs(u.prefs), profileComplete: S.profileComplete(u, u.photos.length), isAdmin: !!u.is_admin,
-      prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types), prefOrientations: S.parseOrientations(u.pref_orientations),
+      prefChildren: S.prefChildrenOf(u), prefSmokes: S.prefSmokesOf(u), prefDrinks: S.prefDrinksOf(u), prefDrugs: S.prefDrugsOf(u), prefReligious: S.prefReligiousOf(u), prefPolitics: S.parsePrefPolitics(u.pref_politics), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types), prefOrientations: S.parseOrientations(u.pref_orientations),
       lat: u.lat == null ? null : u.lat, lng: u.lng == null ? null : u.lng });
   }
   const prefsRow = u => Object.assign({}, u, { prefs: JSON.stringify(u.prefs || {}) });
@@ -317,7 +336,7 @@
       Object.assign(u, val); save();
       return { user: await meProfile(u) };
     },
-    async getPreferences() { const u = me(); return { prefs: S.parsePrefs(u.prefs), prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types), prefOrientations: S.parseOrientations(u.pref_orientations) }; },
+    async getPreferences() { const u = me(); return { prefs: S.parsePrefs(u.prefs), prefChildren: S.prefChildrenOf(u), prefSmokes: S.prefSmokesOf(u), prefDrinks: S.prefDrinksOf(u), prefDrugs: S.prefDrugsOf(u), prefReligious: S.prefReligiousOf(u), prefPolitics: S.parsePrefPolitics(u.pref_politics), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types), prefOrientations: S.parseOrientations(u.pref_orientations) }; },
     async updatePreferences(body) {
       const u = me();
       const v = S.validatePrefs(body);
@@ -326,12 +345,17 @@
       if (x.error) throw err(400, x.error);
       u.prefs = Object.assign(S.parsePrefs(u.prefs), v.value);
       if (x.value.pref_children !== undefined) u.pref_children = x.value.pref_children;
+      if (x.value.pref_smokes !== undefined) u.pref_smokes = x.value.pref_smokes;
+      if (x.value.pref_drinks !== undefined) u.pref_drinks = x.value.pref_drinks;
+      if (x.value.pref_drugs !== undefined) u.pref_drugs = x.value.pref_drugs;
+      if (x.value.pref_religious !== undefined) u.pref_religious = x.value.pref_religious;
+      if (x.value.pref_politics !== undefined) u.pref_politics = JSON.parse(x.value.pref_politics);
       if (x.value.pref_relationship_types !== undefined) u.pref_relationship_types = JSON.parse(x.value.pref_relationship_types);
       const po = S.validatePrefOrientations(body);
       if (po.error) throw err(400, po.error);
       if (po.value.pref_orientations !== undefined) u.pref_orientations = JSON.parse(po.value.pref_orientations);
       save();
-      return { prefs: u.prefs, prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types), prefOrientations: S.parseOrientations(u.pref_orientations) };
+      return { prefs: u.prefs, prefChildren: S.prefChildrenOf(u), prefSmokes: S.prefSmokesOf(u), prefDrinks: S.prefDrinksOf(u), prefDrugs: S.prefDrugsOf(u), prefReligious: S.prefReligiousOf(u), prefPolitics: S.parsePrefPolitics(u.pref_politics), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types), prefOrientations: S.parseOrientations(u.pref_orientations) };
     },
 
     async uploadPhotos(files, caption) {

@@ -2,7 +2,7 @@
 const config = require('./src/config');
 const { openDb } = require('./src/db');
 const { createApp } = require('./src/app');
-const { seedIfEmpty, refreshDemoTraits, refreshDemoInterests, refreshDemoCaptions, refreshDemoOrientations, syncDemoRosterIfStale, replaceSmokeTestCartoons } = require('./src/seed');
+const { seedIfEmpty, refreshDemoTraits, refreshDemoInterests, refreshDemoCaptions, refreshDemoOrientations, refreshDemoLifestyle, syncDemoRosterIfStale, replaceSmokeTestCartoons } = require('./src/seed');
 
 (async () => {
   const db = await openDb();
@@ -14,6 +14,7 @@ const { seedIfEmpty, refreshDemoTraits, refreshDemoInterests, refreshDemoCaption
   await refreshDemoCaptions(db).catch(e => console.error('demo caption refresh failed:', e && e.message));
   // Give already-seeded demo profiles their sexual orientation (only while still empty; never real accounts).
   await refreshDemoOrientations(db).catch(e => console.error('demo orientation refresh failed:', e && e.message));
+  await refreshDemoLifestyle(db).catch(e => console.error('demo lifestyle refresh failed:', e && e.message));
   // Refresh demo photos and add newly introduced demo profiles (once per change; never touches real accounts).
   await syncDemoRosterIfStale(db).catch(e => console.error('demo roster sync failed:', e && e.message));
   // Replace cartoon photos left on leftover smoke-test accounts on the live database (once; never deletes accounts).
