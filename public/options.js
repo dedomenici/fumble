@@ -23,6 +23,27 @@
       { id: 'friends', label: 'New friends, maybe more' },
       { id: 'unsure', label: 'Honestly, not sure yet' },
     ],
+    // Children: the user's own status (profile) and what they want to see (dating preferences).
+    childrenStatus: [
+      { id: '', label: 'Prefer not to say' },
+      { id: 'no', label: 'No children' },
+      { id: 'yes', label: 'Have children' },
+    ],
+    childrenPrefs: [
+      { id: 'any', label: 'No preference' },
+      { id: 'no', label: 'Prefer no children' },
+      { id: 'yes', label: 'Prefer has children' },
+    ],
+    // Relationship types someone is open to / seeking. Ethical non-monogamy is listed prominently.
+    relationshipTypes: [
+      { id: 'long_term', label: 'Long-term relationship', short: 'Long-term' },
+      { id: 'short_term', label: 'Short-term / casual', short: 'Short-term / casual' },
+      { id: 'enm', label: 'Ethical non-monogamy', short: 'Ethical non-monogamy' },
+      { id: 'open', label: 'Open relationship', short: 'Open relationship' },
+      { id: 'polyamory', label: 'Polyamory', short: 'Polyamory' },
+      { id: 'friends_first', label: 'Friends first', short: 'Friends first' },
+      { id: 'figuring_it_out', label: 'Still figuring it out', short: 'Still figuring it out' },
+    ],
     distances: [
       { km: 5, label: 'Within 5 km' },
       { km: 10, label: 'Within 10 km' },

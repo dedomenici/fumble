@@ -86,6 +86,78 @@
     return { value: out };
   }
 
+  // ---------- Children & relationship types ----------
+  const CHILDREN_STATUS = ['', 'no', 'yes'];
+  const CHILDREN_PREFS = ['any', 'no', 'yes'];
+  const relIds = () => ids(O.relationshipTypes || []);
+  // Stored JSON text (or an array) -> clean, de-duplicated list of known relationship type ids.
+  function parseRelTypes(raw) {
+    let a = raw;
+    if (typeof raw === 'string') { try { a = JSON.parse(raw || '[]'); } catch { a = []; } }
+    if (!Array.isArray(a)) return [];
+    return [...new Set(a.filter(x => relIds().includes(x)))];
+  }
+  const hasChildrenOf = u => (u && CHILDREN_STATUS.includes(u.has_children) ? u.has_children : '');
+  const prefChildrenOf = u => (u && CHILDREN_PREFS.includes(u.pref_children) ? u.pref_children : 'any');
+
+  // Validate a relationship-type list from a request. Returns { value } or { error }.
+  function validateRelTypes(v, what) {
+    if (!Array.isArray(v)) return fail('Please choose ' + what + ' from the list.');
+    if (v.some(x => typeof x !== 'string' || !relIds().includes(x))) return fail('Please choose ' + what + ' from the list.');
+    return { value: [...new Set(v)] };
+  }
+  // Profile fields: hasChildren, relationshipTypes (camelCase, or snake_case).
+  function validateProfileExtras(b) {
+    const out = {};
+    const hc = b.hasChildren !== undefined ? b.hasChildren : b.has_children;
+    if (hc !== undefined) {
+      const v = hc == null ? '' : hc;
+      if (typeof v !== 'string' || !CHILDREN_STATUS.includes(v)) return fail('Please pick a children option from the list.');
+      out.has_children = v;
+    }
+    const rt = b.relationshipTypes !== undefined ? b.relationshipTypes : b.relationship_types;
+    if (rt !== undefined) {
+      const r = validateRelTypes(rt, 'relationship types');
+      if (r.error) return r;
+      out.relationship_types = JSON.stringify(r.value);
+    }
+    return { value: out };
+  }
+  // Preference fields: prefChildren, prefRelationshipTypes (camelCase, or snake_case).
+  function validatePrefExtras(b) {
+    const out = {};
+    const pc = b.prefChildren !== undefined ? b.prefChildren : b.pref_children;
+    if (pc !== undefined) {
+      const v = pc == null || pc === '' ? 'any' : pc;
+      if (typeof v !== 'string' || !CHILDREN_PREFS.includes(v)) return fail('Please pick a children preference from the list.');
+      out.pref_children = v;
+    }
+    const pr = b.prefRelationshipTypes !== undefined ? b.prefRelationshipTypes : b.pref_relationship_types;
+    if (pr !== undefined) {
+      const r = validateRelTypes(pr, 'relationship types');
+      if (r.error) return r;
+      out.pref_relationship_types = JSON.stringify(r.value);
+    }
+    return { value: out };
+  }
+
+  // Children + relationship-type Discover filters set by the viewer (one-way: the viewer's own choices).
+  //  - pref_children 'no'  -> hide people who have children
+  //  - pref_children 'yes' -> only people who have children
+  //  - pref_relationship_types non-empty -> candidate must be open to at least one of them
+  function matchesExtras(v, c) {
+    const pc = prefChildrenOf(v);
+    const cc = hasChildrenOf(c);
+    if (pc === 'no' && cc === 'yes') return false;
+    if (pc === 'yes' && cc !== 'yes') return false;
+    const want = parseRelTypes(v && v.pref_relationship_types);
+    if (want.length) {
+      const theirs = parseRelTypes(c && c.relationship_types);
+      if (!want.some(x => theirs.includes(x))) return false;
+    }
+    return true;
+  }
+
   function parsePrefs(raw) {
     let p = {};
     try { p = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {}); } catch {}
@@ -142,5 +214,5 @@
     return !!(u.display_name && u.birthdate && u.gender && photoCount > 0);
   }
 
-  return { ageFrom, locate, distanceKm, validateSignup, validateProfile, validatePrefs, parsePrefs, compatible, profileComplete };
+  return { ageFrom, locate, distanceKm, validateSignup, validateProfile, validatePrefs, parsePrefs, compatible, profileComplete, parseRelTypes, hasChildrenOf, prefChildrenOf, validateProfileExtras, validatePrefExtras, matchesExtras };
 });

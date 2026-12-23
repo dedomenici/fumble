@@ -2,10 +2,12 @@
 const config = require('./src/config');
 const { openDb } = require('./src/db');
 const { createApp } = require('./src/app');
-const { seedIfEmpty } = require('./src/seed');
+const { seedIfEmpty, refreshDemoTraits } = require('./src/seed');
 
 (async () => {
   const db = await openDb();
+  // Give already-seeded demo profiles their children / relationship-type details (only while still unset).
+  await refreshDemoTraits(db).catch(e => console.error('demo trait refresh failed:', e && e.message));
   if (config.autoSeed) {
     const r = await seedIfEmpty(db);
     if (r.seeded) console.log(`Seeded ${r.count} demo profiles (demo login: ${r.demoEmail} / ${r.demoPassword})`);

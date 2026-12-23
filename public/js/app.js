@@ -21,6 +21,16 @@
   function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
   const promptLabel = id => (O.prompts.find(p => p.id === id) || { label: id }).label;
   const lookingLabel = id => (O.lookingFor.find(p => p.id === id) || { label: id }).label;
+  const relType = id => (O.relationshipTypes || []).find(p => p.id === id);
+  const relLabel = id => (relType(id) || { label: id }).short || relType(id).label;
+  // Compact badges for a Discover card: children status + relationship types the person is open to.
+  function traitBadgesHtml(c) {
+    const b = [];
+    if (c.hasChildren === 'yes') b.push('<span class="badge kids">Has children</span>');
+    else if (c.hasChildren === 'no') b.push('<span class="badge kids">No children</span>');
+    (c.relationshipTypes || []).forEach(id => b.push('<span class="badge rel' + (id === 'enm' ? ' enm' : '') + '">' + esc(relLabel(id)) + '</span>'));
+    return b.length ? '<div class="badges traitbadges">' + b.join('') + '</div>' : '';
+  }
   const photo = (u, i = 0) => (u && u.photos && u.photos[i] && u.photos[i].url) || 'icons/icon.svg';
   function timeLabel(iso) { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
   function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
@@ -117,7 +127,7 @@
       '<h1>' + esc(B.name) + '</h1>' +
       '<p class="hero">' + esc(B.hero || '') + '</p>' +
       '<p class="tag">' + esc(B.tagline || '') + '</p>' +
-      '<img class="howanim" src="anim/how-fumble-works.svg" width="320" height="230" alt="How Fumble works: swipe left on Sam to pass, swipe right on Maya to like, and when you both say yes, it\'s a fumble!" decoding="async">' +
+      '<img class="howanim" src="anim/how-fumble-works.svg" width="320" height="230" alt="How Fumble works: swipe left on Maya to pass, swipe right on Sam to like, and when you both say yes, it\'s a fumble!" decoding="async">' +
       '<ul class="promises"><li>🌱 No boosts, no paywalls, no "who liked you" upsells.</li><li>💬 Chat only when you both say yes.</li></ul>' +
       '<div class="tabs" role="tablist"><button role="tab" data-tab="signup" aria-selected="' + signup + '">Create account</button><button role="tab" data-tab="login" aria-selected="' + !signup + '">Log in</button></div>' +
       '<form id="authform" novalidate>' +
@@ -194,7 +204,7 @@
       (behind || preview ? '' : '<button class="reportflag" type="button" data-report="' + c.id + '" aria-label="Report ' + esc(c.displayName) + '" title="Report"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg><span>Report</span></button>') +
       '<div class="stamp-like" aria-hidden="true">Hello</div><div class="stamp-pass" aria-hidden="true">Pass</div></div>' +
       '<div class="info"><div class="name">' + esc(c.displayName) + (c.age ? ' <small>' + c.age + '</small>' : '') + '</div>' +
-      '<div class="meta">' + esc(c.city || '') + dist + '</div>' + lf + (c.bio ? '<p class="bio">' + esc(c.bio) + '</p>' : '') + prompts + '</div></article>';
+      '<div class="meta">' + esc(c.city || '') + dist + '</div>' + lf + traitBadgesHtml(c) + (c.bio ? '<p class="bio">' + esc(c.bio) + '</p>' : '') + prompts + '</div></article>';
   }
   function drawDeck() {
     const wrap = $('#deckwrap');
@@ -724,6 +734,8 @@
       '<label for="pdob">Date of birth</label><input id="pdob" type="date" value="' + esc(me.birthdate || '') + '">' +
       '<label>I am</label>' + chipsHtml('gender', O.genders, me.gender ? [me.gender] : [], false) +
       '<label for="pcity">City</label><input id="pcity" type="text" maxlength="60" value="' + esc(me.city || '') + '" placeholder="e.g. London">' +
+      '<label>Children</label>' + chipsHtml('children', O.childrenStatus, [me.hasChildren || ''], false) +
+      '<label>Relationship types I’m open to</label>' + chipsHtml('reltypes', O.relationshipTypes, me.relationshipTypes || [], true) + '<div class="hint">Pick any that fit, including ethical non-monogamy. Shown on your card.</div>' +
       '<label for="pbio">About you</label><textarea id="pbio" maxlength="600" placeholder="A few honest sentences. No need to be clever.">' + esc(me.bio || '') + '</textarea>' +
       O.prompts.map(p => '<label for="pp_' + p.id + '">' + esc(p.label) + '</label><input id="pp_' + p.id + '" type="text" maxlength="300" data-prompt="' + p.id + '" value="' + esc((me.prompts || {})[p.id] || '') + '">').join('') +
       (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') +
@@ -755,7 +767,7 @@
       const prompts = {};
       $$('[data-prompt]').forEach(i => { if (i.value.trim()) prompts[i.dataset.prompt] = i.value.trim(); });
       try {
-        const r = await api.updateProfile({ displayName: $('#pname').value, birthdate: $('#pdob').value || undefined, gender: chipValues('gender')[0] || '', city: $('#pcity').value, bio: $('#pbio').value, prompts });
+        const r = await api.updateProfile({ displayName: $('#pname').value, birthdate: $('#pdob').value || undefined, gender: chipValues('gender')[0] || '', city: $('#pcity').value, bio: $('#pbio').value, prompts, hasChildren: chipValues('children')[0] || '', relationshipTypes: chipValues('reltypes') });
         me = r.user; toast('Profile saved.');
         if (onboarding) go('prefs'); else renderProfile();
       } catch (err) { renderProfile(err.message); }
@@ -820,6 +832,8 @@
       '<label for="agemin">Age range: <span id="agelabel">' + p.ageMin + ' – ' + p.ageMax + '</span></label>' +
       '<div class="range-row"><span>18</span><input id="agemin" type="range" min="18" max="99" value="' + p.ageMin + '" aria-label="Minimum age"><input id="agemax" type="range" min="18" max="99" value="' + p.ageMax + '" aria-label="Maximum age"><span>99</span></div>' +
       '<label>Looking for</label>' + chipsHtml('looking', O.lookingFor, p.lookingFor || [], true) + '<div class="hint">Leave empty to see everyone.</div>' +
+      '<label>Children</label>' + chipsHtml('prefchildren', O.childrenPrefs, [me.prefChildren || 'any'], false) +
+      '<label>Seeking relationship types</label>' + chipsHtml('prefrel', O.relationshipTypes, me.prefRelationshipTypes || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
       '<label>Distance</label>' + chipsHtml('distance', O.distances.map(d => ({ id: d.km, label: d.label })), [p.maxDistanceKm || 0], false) +
       (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') +
       '<div style="margin-top:22px"><button class="btn primary block" type="submit">' + (state.onboarding ? 'Save and start looking' : 'Save preferences') + '</button></div>' +
@@ -837,8 +851,10 @@
       e.preventDefault();
       const a = +$('#agemin').value, b = +$('#agemax').value;
       try {
-        const r = await api.updatePreferences({ interestedIn: chipValues('interested'), ageMin: Math.min(a, b), ageMax: Math.max(a, b), lookingFor: chipValues('looking'), maxDistanceKm: Number(chipValues('distance')[0] || 0) });
-        me.prefs = r.prefs; toast('Preferences saved.');
+        const r = await api.updatePreferences({ interestedIn: chipValues('interested'), ageMin: Math.min(a, b), ageMax: Math.max(a, b), lookingFor: chipValues('looking'), maxDistanceKm: Number(chipValues('distance')[0] || 0), prefChildren: chipValues('prefchildren')[0] || 'any', prefRelationshipTypes: chipValues('prefrel') });
+        me.prefs = r.prefs;
+        if (r.prefChildren !== undefined) me.prefChildren = r.prefChildren;
+        if (r.prefRelationshipTypes !== undefined) me.prefRelationshipTypes = r.prefRelationshipTypes; toast('Preferences saved.');
         state.onboarding = false;
         go('discover');
       } catch (err) { renderPrefs(err.message); }

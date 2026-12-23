@@ -32,13 +32,23 @@ test('Invites tab is a simple editable share card with one Copy invite button', 
   assert.doesNotMatch(js, /id="newinvite"/);
 });
 
-test('landing SVG: only Sam (left/pass) then Maya (right/like), match pop, CSP-safe, reduced-motion aware', () => {
+test('landing SVG: only Maya (left/pass) then Sam (right/like), match pop, CSP-safe, reduced-motion aware', () => {
   assert.match(svg, /Sam, 29/);
   assert.match(svg, /Maya, 32/);
   assert.doesNotMatch(svg, /Jonah/);
   assert.match(svg, /It's a fumble!/);
-  assert.match(svg, /@keyframes samSwipe/);
-  assert.match(svg, /@keyframes mayaSwipe/);
+  assert.match(svg, /@keyframes swipeLeftPass/);
+  assert.match(svg, /@keyframes swipeRightLike/);
+  // Maya is the top card and swipes left (PASS); Sam is underneath and swipes right (LIKE) into the match.
+  const samStart = svg.indexOf('<g class="sam">'), mayaStart = svg.indexOf('<g class="maya">');
+  assert.ok(samStart > 0 && samStart < mayaStart, 'Sam is drawn first (underneath), Maya on top');
+  const samG = svg.slice(samStart, mayaStart), mayaG = svg.slice(mayaStart, svg.indexOf('<!-- pass / like buttons -->'));
+  assert.match(mayaG, /Maya, 32/); assert.match(mayaG, /class="sPass"/); assert.doesNotMatch(mayaG, /Sam, 29|sLike/);
+  assert.match(samG, /Sam, 29/); assert.match(samG, /class="sLike"/); assert.doesNotMatch(samG, /Maya, 32|sPass/);
+  assert.match(svg, /\.maya \{ animation: swipeLeftPass/);
+  assert.match(svg, /\.sam \{ animation: swipeRightLike/);
+  assert.match(svg, /Maya's card swipes left \(pass\), Sam's card swipes right \(like\)/);
+  assert.match(js, /swipe left on Maya to pass, swipe right on Sam to like/);
   assert.match(svg, /translate\(-170px/);
   assert.match(svg, /translate\(170px/);
   assert.match(svg, /prefers-reduced-motion: reduce/);

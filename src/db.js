@@ -75,6 +75,11 @@ const ADDED_COLUMNS = [
   ['messages', 'image_data', 'TEXT'],
   ['messages', 'image_expires_at', 'TEXT'],
   ['messages', 'image_expired', 'INTEGER NOT NULL DEFAULT 0'],
+  // Children + relationship types (incl. ethical non-monogamy) and the matching Discover preferences.
+  ['users', 'has_children', "TEXT NOT NULL DEFAULT ''"],
+  ['users', 'pref_children', "TEXT NOT NULL DEFAULT 'any'"],
+  ['users', 'relationship_types', "TEXT NOT NULL DEFAULT '[]'"],
+  ['users', 'pref_relationship_types', "TEXT NOT NULL DEFAULT '[]'"],
 ];
 
 const CHAT_PHOTO_TTL_MS = 24 * 60 * 60e3;

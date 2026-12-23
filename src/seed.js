@@ -22,10 +22,10 @@ async function addPhoto(db, userId, file, position) {
 async function insertProfile(db, p, email, passwordHash) {
   const ll = locate(p.city) || [null, null];
   const r = await db.run(
-    `INSERT INTO users (email,password_hash,is_demo,demo_key,display_name,birthdate,gender,city,lat,lng,bio,prompts,prefs,created_at)
-     VALUES (?,?,1,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO users (email,password_hash,is_demo,demo_key,display_name,birthdate,gender,city,lat,lng,bio,prompts,prefs,has_children,relationship_types,created_at)
+     VALUES (?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [email, passwordHash, p.key, p.name, p.birthdate, p.gender, p.city, ll[0], ll[1], p.bio || '',
-     JSON.stringify(p.prompts || {}), JSON.stringify(p.prefs || {}), now()]);
+     JSON.stringify(p.prompts || {}), JSON.stringify(p.prefs || {}), p.hasChildren || '', JSON.stringify(p.relationshipTypes || []), now()]);
   await addPhoto(db, r.id, p.key + '.jpg', 0);
   if (fs.existsSync(path.join(DEMO_DIR, p.key + '-2.jpg'))) await addPhoto(db, r.id, p.key + '-2.jpg', 1);
   return r.id;
@@ -72,7 +72,21 @@ async function seed(db, { force = false } = {}) {
   return { seeded: true, count: PROFILES.length + 1, demoEmail: VIEWER.email, demoPassword: DEMO_PASSWORD };
 }
 
-async function seedIfEmpty(db) { return seed(db); }
+// Demo profiles seeded before children / relationship types existed still have the defaults.
+// Fill those in from the seed data (only where still unset, so anything changed later is kept).
+async function refreshDemoTraits(db) {
+  let updated = 0;
+  for (const p of [VIEWER, ...PROFILES]) {
+    if (!p.hasChildren && !(p.relationshipTypes || []).length) continue;
+    const r = await db.run(
+      "UPDATE users SET has_children = ?, relationship_types = ? WHERE is_demo = 1 AND demo_key = ? AND has_children = '' AND relationship_types = '[]'",
+      [p.hasChildren || '', JSON.stringify(p.relationshipTypes || []), p.key]);
+    updated += r.changes || 0;
+  }
+  return updated;
+}
+
+async function seedIfEmpty(db) { const r = await seed(db); await refreshDemoTraits(db); return r; }
 
 // Seeded demo accounts only: flagged is_demo AND on the reserved demo domains
 // (demo login demo@fumble.app, profiles <key>@demo.fumble.app). Real accounts never match.
@@ -123,4 +137,4 @@ async function welcomeNewUser(db, userId) {
   }
 }
 
-module.exports = { seed, seedIfEmpty, welcomeNewUser, demoStatus, clearDemo };
+module.exports = { seed, seedIfEmpty, refreshDemoTraits, welcomeNewUser, demoStatus, clearDemo };

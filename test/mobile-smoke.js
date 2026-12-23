@@ -272,8 +272,17 @@ async function flow(browser, url, label, shots) {
     check(tab + ': toggling did not submit the form', !!(await page.$('#authform')));
     if (shots && tab === 'login') { await page.click('.pwtoggle[data-pw-for=apw]'); await page.screenshot({ path: path.join(OUT, shots + '-password-shown.png'), fullPage: true }); }
   }
-  const anim = await page.evaluate(async () => { const t = await (await fetch('anim/how-fumble-works.svg')).text(); return /Sam, 29/.test(t) && /Maya, 32/.test(t) && !/Jonah/.test(t); });
-  check('landing animation is the Sam & Maya loop', anim);
+  const anim = await page.evaluate(async () => {
+    const t = await (await fetch('anim/how-fumble-works.svg')).text();
+    const mayaAt = t.indexOf('<g class="maya">'), samAt = t.indexOf('<g class="sam">');
+    const samG = t.slice(samAt, mayaAt), mayaG = t.slice(mayaAt, t.indexOf('<!-- pass / like buttons -->'));
+    const alt = (document.querySelector('.howanim') || {}).alt || '';
+    return /Sam, 29/.test(t) && /Maya, 32/.test(t) && !/Jonah/.test(t) && samAt > 0 && samAt < mayaAt
+      && /Maya, 32/.test(mayaG) && /sPass/.test(mayaG) && /Sam, 29/.test(samG) && /sLike/.test(samG)
+      && /\.maya \{ animation: swipeLeftPass/.test(t) && /\.sam \{ animation: swipeRightLike/.test(t)
+      && /swipe left on Maya/.test(alt) && /swipe right on Sam/.test(alt);
+  });
+  check('landing animation loop: Maya swiped left (pass) first, then Sam swiped right (like) into the match', anim);
   await page.goto(url.replace(/\/$/, '/') + '?invite=ABCDE-FGHIJ', { waitUntil: 'networkidle0' });
   await page.waitForSelector('#ainvite');
   check('?invite=CODE still pre-fills the invite code on sign-up', (await page.$eval('#ainvite', el => el.value)) === 'ABCDE-FGHIJ');

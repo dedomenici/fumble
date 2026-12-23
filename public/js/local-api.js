@@ -54,6 +54,16 @@
     db.nextInvite = db.nextInvite || 1; db.nextMod = db.nextMod || 1;
     db.reports = db.reports || []; db.blocks = db.blocks || [];
     db.nextReport = db.nextReport || 1; db.nextBlock = db.nextBlock || 1;
+    // Demo profiles saved before children / relationship types existed get their seed details (only while unset).
+    const demoTraits = Object.fromEntries([D.viewer, ...D.profiles].map(p => [p.key, p]));
+    for (const u of db.users) {
+      if (u.has_children == null) u.has_children = '';
+      if (u.pref_children == null) u.pref_children = 'any';
+      if (u.relationship_types == null) u.relationship_types = [];
+      if (u.pref_relationship_types == null) u.pref_relationship_types = [];
+      const t = u.is_demo && u.demo_key && demoTraits[u.demo_key];
+      if (t && u.has_children === '' && !(u.relationship_types || []).length) { u.has_children = t.hasChildren || ''; u.relationship_types = (t.relationshipTypes || []).slice(); }
+    }
     for (const u of db.users) { if (u.invite_quota == null) u.invite_quota = 5; if (u.is_admin == null) u.is_admin = 0; if (u.invited_by_user_id == null) u.invited_by_user_id = null; }
   }
 
@@ -68,6 +78,7 @@
       id, email, password_hash: pwHash, is_demo: isDemo ? 1 : 0, demo_key: p.key || null,
       display_name: p.name || '', birthdate: p.birthdate || null, gender: p.gender || null, city: p.city || '',
       lat: ll ? ll[0] : null, lng: ll ? ll[1] : null, bio: p.bio || '',       prompts: p.prompts || {}, prefs: p.prefs || {}, invite_quota: 5, is_admin: 0, invited_by_user_id: null,
+      has_children: p.hasChildren || '', relationship_types: (p.relationshipTypes || []).slice(), pref_children: 'any', pref_relationship_types: [],
       photos: p.key ? demoPhotos(p.key, p.photos || 1) : [], created_at: now(),
     };
   }
@@ -164,10 +175,12 @@
   }
   async function publicProfile(u) {
     return { id: u.id, displayName: u.display_name, age: S.ageFrom(u.birthdate), gender: u.gender, city: u.city, bio: u.bio,
-      prompts: clone(u.prompts || {}), lookingFor: S.parsePrefs(u.prefs).lookingFor, photos: await photosOf(u) };
+      prompts: clone(u.prompts || {}), lookingFor: S.parsePrefs(u.prefs).lookingFor,
+      hasChildren: S.hasChildrenOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types), photos: await photosOf(u) };
   }
   async function meProfile(u) {
-    return Object.assign(await publicProfile(u), { email: u.email, birthdate: u.birthdate, prefs: S.parsePrefs(u.prefs), profileComplete: S.profileComplete(u, u.photos.length), isAdmin: !!u.is_admin });
+    return Object.assign(await publicProfile(u), { email: u.email, birthdate: u.birthdate, prefs: S.parsePrefs(u.prefs), profileComplete: S.profileComplete(u, u.photos.length), isAdmin: !!u.is_admin,
+      prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types) });
   }
   const prefsRow = u => Object.assign({}, u, { prefs: JSON.stringify(u.prefs || {}) });
 
@@ -234,18 +247,26 @@
       const u = me();
       const v = S.validateProfile(body, u);
       if (v.error) throw err(400, v.error);
-      const val = Object.assign({}, v.value);
+      const x = S.validateProfileExtras(body);
+      if (x.error) throw err(400, x.error);
+      const val = Object.assign({}, v.value, x.value);
       if (val.prompts !== undefined) val.prompts = JSON.parse(val.prompts);
+      if (val.relationship_types !== undefined) val.relationship_types = JSON.parse(val.relationship_types);
       Object.assign(u, val); save();
       return { user: await meProfile(u) };
     },
-    async getPreferences() { return { prefs: S.parsePrefs(me().prefs) }; },
+    async getPreferences() { const u = me(); return { prefs: S.parsePrefs(u.prefs), prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types) }; },
     async updatePreferences(body) {
       const u = me();
       const v = S.validatePrefs(body);
       if (v.error) throw err(400, v.error);
-      u.prefs = Object.assign(S.parsePrefs(u.prefs), v.value); save();
-      return { prefs: u.prefs };
+      const x = S.validatePrefExtras(body);
+      if (x.error) throw err(400, x.error);
+      u.prefs = Object.assign(S.parsePrefs(u.prefs), v.value);
+      if (x.value.pref_children !== undefined) u.pref_children = x.value.pref_children;
+      if (x.value.pref_relationship_types !== undefined) u.pref_relationship_types = JSON.parse(x.value.pref_relationship_types);
+      save();
+      return { prefs: u.prefs, prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types) };
     },
 
     async uploadPhotos(files) {
@@ -304,7 +325,7 @@
       const out = [];
       for (const c of db.users) {
         if (c.id === u.id || swiped.has(c.id) || blocked.has(c.id) || !c.photos.length) continue;
-        if (!S.compatible(prefsRow(u), prefsRow(c))) continue;
+        if (!S.compatible(prefsRow(u), prefsRow(c)) || !S.matchesExtras(u, c)) continue;
         const p = await publicProfile(c);
         const d = S.distanceKm(u, c);
         p.distanceKm = d == null ? null : Math.round(d);

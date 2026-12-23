@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 230" width="320" height="230" role="img" aria-labelledby="t d">
   <title id="t">How Fumble works</title>
-  <desc id="d">Sam's card swipes left (pass), Maya's card swipes right (like), and because you both said yes a cheerful "It's a fumble!" match pops up with confetti. Then it loops.</desc>
+  <desc id="d">Maya's card swipes left (pass), Sam's card swipes right (like), and because you both said yes a cheerful "It's a fumble!" match pops up with confetti. Then it loops.</desc>
   <style>
     .bg { fill: #e3f4f3; }
     .card { fill: #ffffff; stroke: #d5e6e5; stroke-width: 1.5; }
@@ -20,9 +20,9 @@
 
     .sam, .maya { transform-box: fill-box; transform-origin: 50% 90%; }
     .burst, .conf, .btnPass, .btnLike, .blink { transform-box: fill-box; transform-origin: 50% 50%; }
-    /* 8s seamless loop: Sam swipes left (pass), Maya swipes right (like), match pop, gentle reset */
-    .sam { animation: samSwipe 8s ease-in-out infinite; }
-    .maya { animation: mayaSwipe 8s ease-in-out infinite; }
+    /* 8s seamless loop: Maya swipes left (pass), Sam swipes right (like), match pop, gentle reset */
+    .maya { animation: swipeLeftPass 8s ease-in-out infinite; }
+    .sam { animation: swipeRightLike 8s ease-in-out infinite; }
     .sPass { animation: showPass 8s linear infinite; }
     .sLike { animation: showLike 8s linear infinite; }
     .btnPass { animation: pressPass 8s ease-in-out infinite; }
@@ -31,14 +31,14 @@
     .conf { animation: conf 8s ease-out infinite; }
     .blink { animation: blink 8s linear infinite; }
 
-    @keyframes samSwipe {
+    @keyframes swipeLeftPass {
       0%, 8% { transform: translate(0,0) rotate(0); opacity: 1; }
       13% { transform: translate(-8px,0) rotate(-2deg); opacity: 1; }
       27% { transform: translate(-170px,-12px) rotate(-20deg); opacity: 0; }
       28%, 90% { transform: translate(0,0) rotate(0); opacity: 0; }
       96%, 100% { transform: translate(0,0) rotate(0); opacity: 1; }
     }
-    @keyframes mayaSwipe {
+    @keyframes swipeRightLike {
       0%, 32% { transform: translate(0,4px) scale(.95); opacity: 1; }
       36%, 40% { transform: translate(0,0) scale(1); opacity: 1; }
       44% { transform: translate(8px,0) rotate(2deg) scale(1); opacity: 1; }
@@ -77,7 +77,27 @@
   <g transform="rotate(-4 160 120)"><rect class="card" x="104" y="32" width="112" height="146" rx="14"/></g>
   <g transform="rotate(3 160 120)"><rect class="card" x="104" y="30" width="112" height="146" rx="14"/></g>
 
-  <!-- Maya (underneath, swipes right = like) -->
+  <!-- Sam (underneath, swipes right = like, then the match) -->
+  <g class="sam">
+    <rect class="card" x="104" y="24" width="112" height="152" rx="14"/>
+    <rect class="picSam" x="111" y="31" width="98" height="92" rx="10"/>
+    <rect x="154" y="98" width="12" height="12" rx="4" fill="#d99a6c"/>
+    <path d="M128 123c2-14 14-21 32-21s30 7 32 21z" fill="#f97316"/>
+    <circle cx="137" cy="80" r="4" fill="#e5a878"/>
+    <circle cx="183" cy="80" r="4" fill="#e5a878"/>
+    <circle cx="160" cy="77" r="23" fill="#eab086"/>
+    <path d="M137 74c0-17 10-26 23-26s23 9 23 25c-5-6-9-8-14-8-3 4-9 6-17 6-6 0-11 1-15 3z" fill="#2f2a33"/>
+    <g class="blink"><circle class="eye" cx="152" cy="78" r="2.6"/><circle class="eye" cx="168" cy="78" r="2.6"/></g>
+    <circle class="blush" cx="147" cy="86" r="3.4"/>
+    <circle class="blush" cx="173" cy="86" r="3.4"/>
+    <path class="smile" d="M154 88q6 5 12 0"/>
+    <text class="name" x="113" y="143">Sam, 29</text>
+    <rect class="line" x="113" y="152" width="70" height="5" rx="2.5"/>
+    <rect class="line2" x="113" y="162" width="48" height="5" rx="2.5"/>
+    <g class="sLike" opacity="0" transform="rotate(-12 128 52)"><rect x="114" y="42" width="50" height="20" rx="5" fill="#fff" stroke="#0b6b6f" stroke-width="2.5"/><text class="stamp" x="121" y="56" fill="#0b6b6f">LIKE</text></g>
+  </g>
+
+  <!-- Maya (on top, swipes left = pass) -->
   <g class="maya">
     <rect class="card" x="104" y="24" width="112" height="152" rx="14"/>
     <rect class="picMaya" x="111" y="31" width="98" height="92" rx="10"/>
@@ -95,26 +115,6 @@
     <circle class="blush" cx="173" cy="85" r="3.6"/>
     <path class="smile" d="M154 87q6 6 12 0"/>
     <text class="name" x="113" y="143">Maya, 32</text>
-    <rect class="line" x="113" y="152" width="70" height="5" rx="2.5"/>
-    <rect class="line2" x="113" y="162" width="48" height="5" rx="2.5"/>
-    <g class="sLike" opacity="0" transform="rotate(-12 128 52)"><rect x="114" y="42" width="50" height="20" rx="5" fill="#fff" stroke="#0b6b6f" stroke-width="2.5"/><text class="stamp" x="121" y="56" fill="#0b6b6f">LIKE</text></g>
-  </g>
-
-  <!-- Sam (on top, swipes left = pass) -->
-  <g class="sam">
-    <rect class="card" x="104" y="24" width="112" height="152" rx="14"/>
-    <rect class="picSam" x="111" y="31" width="98" height="92" rx="10"/>
-    <rect x="154" y="98" width="12" height="12" rx="4" fill="#d99a6c"/>
-    <path d="M128 123c2-14 14-21 32-21s30 7 32 21z" fill="#f97316"/>
-    <circle cx="137" cy="80" r="4" fill="#e5a878"/>
-    <circle cx="183" cy="80" r="4" fill="#e5a878"/>
-    <circle cx="160" cy="77" r="23" fill="#eab086"/>
-    <path d="M137 74c0-17 10-26 23-26s23 9 23 25c-5-6-9-8-14-8-3 4-9 6-17 6-6 0-11 1-15 3z" fill="#2f2a33"/>
-    <g class="blink"><circle class="eye" cx="152" cy="78" r="2.6"/><circle class="eye" cx="168" cy="78" r="2.6"/></g>
-    <circle class="blush" cx="147" cy="86" r="3.4"/>
-    <circle class="blush" cx="173" cy="86" r="3.4"/>
-    <path class="smile" d="M154 88q6 5 12 0"/>
-    <text class="name" x="113" y="143">Sam, 29</text>
     <rect class="line" x="113" y="152" width="70" height="5" rx="2.5"/>
     <rect class="line2" x="113" y="162" width="48" height="5" rx="2.5"/>
     <g class="sPass" opacity="0" transform="rotate(12 192 52)"><rect x="156" y="42" width="52" height="20" rx="5" fill="#fff" stroke="#c2703e" stroke-width="2.5"/><text class="stamp" x="163" y="56" fill="#c2703e">PASS</text></g>

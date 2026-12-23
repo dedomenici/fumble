@@ -378,3 +378,9 @@ details.settings summary { cursor: pointer; font-weight: 700; }
 .cropzoom output { font-size: 13px; font-weight: 700; min-width: 34px; text-align: right; color: var(--teal); }
 .previewbadges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .previewbadges .badge { background: var(--teal-soft); color: var(--teal-d); border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 700; }
+
+/* Children + relationship-type badges on Discover cards and the profile preview */
+.badges.traitbadges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.badges.traitbadges .badge { background: var(--teal-soft); color: var(--teal-d); border-radius: 999px; padding: 3px 9px; font-size: 12px; font-weight: 700; line-height: 1.4; }
+.badges.traitbadges .badge.kids { background: var(--surface-2); color: var(--ink-2); }
+.badges.traitbadges .badge.enm { background: var(--pink-soft); color: var(--pink-d); }

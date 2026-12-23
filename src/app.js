@@ -24,7 +24,8 @@ const sha = v => crypto.createHash('sha256').update(String(v)).digest();
 const safeEq = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
 // A throwaway hash so login takes the same time whether or not the email exists (no timing-based enumeration).
 const dummyHashPromise = hashPassword(crypto.randomBytes(16).toString('hex'));
-const PROFILE_COLS = new Set(['display_name', 'birthdate', 'gender', 'city', 'lat', 'lng', 'bio', 'prompts']);
+const PROFILE_COLS = new Set(['display_name', 'birthdate', 'gender', 'city', 'lat', 'lng', 'bio', 'prompts', 'has_children', 'relationship_types']);
+const PREF_EXTRA_COLS = ['pref_children', 'pref_relationship_types'];
 
 function createApp(db, opts = {}) {
   const app = express();
@@ -180,6 +181,7 @@ function createApp(db, opts = {}) {
     return {
       id: u.id, displayName: u.display_name, age: S.ageFrom(u.birthdate), gender: u.gender, city: u.city,
       bio: u.bio, prompts: parseJson(u.prompts, {}), lookingFor: S.parsePrefs(u.prefs).lookingFor,
+      hasChildren: S.hasChildrenOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types),
       photos: await photosOf(u.id),
     };
   }
@@ -189,6 +191,7 @@ function createApp(db, opts = {}) {
       email: u.email, birthdate: u.birthdate, prefs: S.parsePrefs(u.prefs),
       profileComplete: S.profileComplete(u, photos.length),
       isAdmin: !!u.is_admin,
+      prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types),
     });
   }
 
@@ -284,23 +287,66 @@ function createApp(db, opts = {}) {
   app.get('/api/me', requireUser(async (req, res) => res.json({ user: await meProfile(req.user) })));
 
   // ---------- Profile & preferences ----------
+  // Validates profile fields (incl. children + relationship types). Returns { error } or { cols: {column: value} }.
+  function profileUpdate(body, user) {
+    const v = S.validateProfile(body, user);
+    if (v.error) return v;
+    const x = S.validateProfileExtras(body);
+    if (x.error) return x;
+    const cols = {};
+    for (const [c, val] of Object.entries(Object.assign({}, v.value, x.value))) if (PROFILE_COLS.has(c)) cols[c] = val;
+    return { cols };
+  }
+  // Validates dating preferences (incl. children + relationship-type filters). Returns { error } or { prefs, cols }.
+  function prefsUpdate(body, user) {
+    const v = S.validatePrefs(body);
+    if (v.error) return v;
+    const x = S.validatePrefExtras(body);
+    if (x.error) return x;
+    const cols = {};
+    for (const c of PREF_EXTRA_COLS) if (x.value[c] !== undefined) cols[c] = x.value[c];
+    return { prefs: Object.assign(S.parsePrefs(user.prefs), v.value), cols };
+  }
+  async function applyUserUpdate(userId, cols) {
+    const names = Object.keys(cols);
+    if (names.length) await db.run(`UPDATE users SET ${names.map(c => c + ' = ?').join(', ')}, updated_at = ? WHERE id = ?`, [...names.map(c => cols[c]), now(), userId]);
+  }
+
   app.put('/api/me/profile', requireUser(async (req, res) => {
-    const v = S.validateProfile(req.body || {}, req.user);
+    const v = profileUpdate(req.body || {}, req.user);
     if (v.error) return res.status(400).json({ error: v.error });
-    const cols = Object.keys(v.value).filter(c => PROFILE_COLS.has(c));
-    if (cols.length) {
-      await db.run(`UPDATE users SET ${cols.map(c => c + ' = ?').join(', ')}, updated_at = ? WHERE id = ?`, [...cols.map(c => v.value[c]), now(), req.user.id]);
-    }
+    await applyUserUpdate(req.user.id, v.cols);
     res.json({ user: await meProfile(await db.get('SELECT * FROM users WHERE id = ?', [req.user.id])) });
   }));
 
-  app.get('/api/me/preferences', requireUser(async (req, res) => res.json({ prefs: S.parsePrefs(req.user.prefs) })));
+  // Combined update: any profile fields and/or dating preferences in one request.
+  app.put('/api/me', requireUser(async (req, res) => {
+    const body = req.body || {};
+    const p = profileUpdate(body, req.user);
+    if (p.error) return res.status(400).json({ error: p.error });
+    const f = prefsUpdate(body, req.user);
+    if (f.error) return res.status(400).json({ error: f.error });
+    const cols = Object.assign({}, p.cols, f.cols);
+    if (body.prefs && typeof body.prefs === 'object') {
+      const nested = prefsUpdate(body.prefs, req.user);
+      if (nested.error) return res.status(400).json({ error: nested.error });
+      Object.assign(cols, nested.cols);
+      f.prefs = nested.prefs;
+    }
+    const prefsTouched = ['interestedIn', 'ageMin', 'ageMax', 'lookingFor', 'maxDistanceKm'].some(k => body[k] !== undefined || (body.prefs && body.prefs[k] !== undefined));
+    if (prefsTouched) cols.prefs = JSON.stringify(f.prefs);
+    await applyUserUpdate(req.user.id, cols);
+    const user = await meProfile(await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]));
+    res.json({ user, prefs: user.prefs });
+  }));
+
+  app.get('/api/me/preferences', requireUser(async (req, res) => res.json({ prefs: S.parsePrefs(req.user.prefs), prefChildren: S.prefChildrenOf(req.user), prefRelationshipTypes: S.parseRelTypes(req.user.pref_relationship_types) })));
   app.put('/api/me/preferences', requireUser(async (req, res) => {
-    const v = S.validatePrefs(req.body || {});
+    const v = prefsUpdate(req.body || {}, req.user);
     if (v.error) return res.status(400).json({ error: v.error });
-    const prefs = Object.assign(S.parsePrefs(req.user.prefs), v.value);
-    await db.run('UPDATE users SET prefs = ?, updated_at = ? WHERE id = ?', [JSON.stringify(prefs), now(), req.user.id]);
-    res.json({ prefs });
+    await applyUserUpdate(req.user.id, Object.assign({ prefs: JSON.stringify(v.prefs) }, v.cols));
+    const u = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
+    res.json({ prefs: v.prefs, prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types) });
   }));
 
   // ---------- Photos ----------
@@ -383,7 +429,7 @@ function createApp(db, opts = {}) {
     const likedMe = new Set((await db.all("SELECT from_id FROM swipes WHERE to_id = ? AND direction = 'like'", [me.id])).map(r => r.from_id));
     const out = [];
     for (const c of rows) {
-      if (!S.compatible(me, c)) continue;
+      if (!S.compatible(me, c) || !S.matchesExtras(me, c)) continue;
       const p = await publicProfile(c);
       if (!p.photos.length) continue;
       const d = S.distanceKm(me, c);
@@ -728,6 +774,8 @@ function createApp(db, opts = {}) {
     return {
       id: u.id, email: u.email, name: u.display_name, displayName: u.display_name, age: S.ageFrom(u.birthdate), birthdate: u.birthdate,
       gender: u.gender, location: u.city, city: u.city, bio: u.bio, prompts: parseJson(u.prompts, {}), preferences: S.parsePrefs(u.prefs),
+      hasChildren: S.hasChildrenOf(u), relationshipTypes: S.parseRelTypes(u.relationship_types),
+      prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types),
       photos, isAdmin: !!u.is_admin, isDemo: !!u.is_demo,
       invitedByUserId: u.invited_by_user_id || null, invitedByName: inviter ? inviter.display_name : null,
       inviteQuota: u.is_admin ? null : (u.invite_quota == null ? defaultQuota : u.invite_quota), invitesUnlimited: !!u.is_admin,
