@@ -94,7 +94,8 @@
       '<h1>' + esc(B.name) + '</h1>' +
       '<p class="hero">' + esc(B.hero || '') + '</p>' +
       '<p class="tag">' + esc(B.tagline || '') + '</p>' +
-      '<ul class="promises"><li>🌱 No boosts, no paywalls, no "who liked you" upsells.</li><li>No paywalling most compatible users, no dynamic like limits, no algorithmic obfuscation.</li><li>💬 Chat only when you both say yes.</li></ul>' +
+      '<img class="howanim" src="anim/how-fumble-works.svg" width="320" height="230" alt="How Fumble works: swipe right to like, left to pass, and when you both say yes, it\'s a fumble!" decoding="async">' +
+      '<ul class="promises"><li>🌱 No boosts, no paywalls, no "who liked you" upsells.</li><li>💬 Chat only when you both say yes.</li></ul>' +
       '<div class="tabs" role="tablist"><button role="tab" data-tab="signup" aria-selected="' + signup + '">Create account</button><button role="tab" data-tab="login" aria-selected="' + !signup + '">Log in</button></div>' +
       '<form id="authform" novalidate>' +
       (signup ? '<label for="aname">Your name</label><input id="aname" name="displayName" type="text" autocomplete="given-name" maxlength="40">' : '') +

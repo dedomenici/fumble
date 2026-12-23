@@ -119,11 +119,11 @@ textarea { min-height: 96px; resize: vertical; }
 .welcome h1::after { content: ''; display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-left: 4px; background: var(--pink); }
 .welcome .hero { font-size: 22px; font-weight: 700; letter-spacing: -0.025em; text-align: center; margin: 12px 20px 4px; line-height: 1.25; }
 .welcome .tag { text-align: center; color: var(--ink-2); }
+.howanim { display: block; width: min(100%, 300px); height: auto; margin: 16px auto 0; }
 .promises { list-style: none; padding: 0; margin: 18px 0; display: grid; gap: 8px; }
 .promises li { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 11px 14px; font-size: 14px; font-weight: 500; box-shadow: var(--shadow-sm); }
 .promises li:nth-child(1) { border-left: 4px solid var(--turquoise); }
-.promises li:nth-child(2) { border-left: 4px solid var(--orange); }
-.promises li:nth-child(3) { border-left: 4px solid var(--pink); }
+.promises li:nth-child(2) { border-left: 4px solid var(--pink); }
 .tabs { display: grid; grid-template-columns: 1fr 1fr; background: var(--surface-2); border-radius: 999px; padding: 4px; margin: 18px 0 4px; }
 .tabs button { border: 0; background: none; padding: 10px; border-radius: 999px; font-weight: 700; color: var(--ink-2); }
 .tabs button[aria-selected="true"] { background: var(--surface); color: var(--teal); box-shadow: var(--shadow-sm); }

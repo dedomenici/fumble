@@ -177,6 +177,8 @@ test('public frontend no longer shows the live debug banner, demo login or the o
   const js = fs.readFileSync(path.join(ROOT, 'public', 'js', 'app.js'), 'utf8');
   assert.doesNotMatch(js, /Just looking\?/);
   assert.doesNotMatch(js, /Profiles written by humans/);
-  assert.match(js, /No paywalling most compatible users, no dynamic like limits, no algorithmic obfuscation\./);
+  assert.doesNotMatch(js, /No paywalling most compatible users/);
+  assert.match(js, /anim\/how-fumble-works\.svg/);
+  assert.ok(fs.existsSync(path.join(ROOT, 'public', 'anim', 'how-fumble-works.svg')));
   assert.match(js, /if \(api\.mode !== 'local'\) return '';/);
 });

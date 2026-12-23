@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 230" width="320" height="230" role="img" aria-labelledby="t d">
+  <title id="t">How Fumble works</title>
+  <desc id="d">A little stack of profile cards: swipe right to like, left to pass, and when you both say yes a tiny "It's a fumble!" match pops up.</desc>
+  <style>
+    .bg { fill: #e3f4f3; }
+    .card { fill: #ffffff; stroke: #d5e6e5; stroke-width: 1.5; }
+    .pic1 { fill: #14b8a6; } .pic2 { fill: #f97316; } .pic3 { fill: #ffd23f; }
+    .face { fill: #ffffff; opacity: .92; }
+    .line { fill: #c9dcda; } .line2 { fill: #e1eceb; }
+    .name { font: 700 13px 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #0b3d3f; }
+    .btn { fill: #ffffff; stroke: #d5e6e5; stroke-width: 1.5; }
+    .pass { stroke: #c2703e; stroke-width: 3; stroke-linecap: round; fill: none; }
+    .like { fill: #0b6b6f; }
+    .stamp { font: 800 12px 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; letter-spacing: 1px; }
+    .burst-bg { fill: #0b6b6f; }
+    .burst-t { font: 800 17px 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #ffffff; }
+    .burst-s { font: 600 9.5px 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #d9f6f2; }
+    .c1, .c2, .c3 { transform-box: fill-box; transform-origin: 50% 90%; }
+    /* 9s loop: card A swipes right (like), card B swipes left (pass), card C swipes right and it's a match */
+    .c3 { animation: swipeC 9s ease-in-out infinite; }
+    .c2 { animation: swipeB 9s ease-in-out infinite; }
+    .c1 { animation: swipeA 9s ease-in-out infinite; }
+    .sLikeA { animation: showLikeA 9s linear infinite; }
+    .sPassB { animation: showPassB 9s linear infinite; }
+    .sLikeC { animation: showLikeC 9s linear infinite; }
+    .burst { transform-box: fill-box; transform-origin: 50% 50%; animation: burst 9s ease-in-out infinite; }
+    .conf { transform-box: fill-box; transform-origin: 50% 50%; animation: conf 9s ease-out infinite; }
+    .hand { animation: hand 9s ease-in-out infinite; }
+    @keyframes swipeA {
+      0%, 6% { transform: translate(0,0) rotate(0); opacity: 1; }
+      20% { transform: translate(150px,-14px) rotate(18deg); opacity: 0; }
+      21%, 100% { transform: translate(0,0) rotate(0); opacity: 0; }
+    }
+    @keyframes swipeB {
+      0%, 20% { transform: translate(0,0) rotate(0); opacity: 1; }
+      30%, 36% { transform: translate(0,0) rotate(0); opacity: 1; }
+      50% { transform: translate(-150px,-14px) rotate(-18deg); opacity: 0; }
+      51%, 100% { transform: translate(0,0) rotate(0); opacity: 0; }
+    }
+    @keyframes swipeC {
+      0%, 50% { transform: translate(0,0) rotate(0); opacity: 1; }
+      60%, 64% { transform: translate(0,0) rotate(0); opacity: 1; }
+      76% { transform: translate(150px,-14px) rotate(18deg); opacity: 0; }
+      77%, 94% { transform: translate(0,0) rotate(0); opacity: 0; }
+      98%, 100% { transform: translate(0,0) rotate(0); opacity: 1; }
+    }
+    @keyframes showLikeA { 0%, 7% { opacity: 0; } 10%, 18% { opacity: 1; } 21%, 100% { opacity: 0; } }
+    @keyframes showPassB { 0%, 37% { opacity: 0; } 40%, 48% { opacity: 1; } 51%, 100% { opacity: 0; } }
+    @keyframes showLikeC { 0%, 65% { opacity: 0; } 68%, 75% { opacity: 1; } 78%, 100% { opacity: 0; } }
+    @keyframes burst {
+      0%, 76% { opacity: 0; transform: scale(.3) rotate(-8deg); }
+      80% { opacity: 1; transform: scale(1.08) rotate(2deg); }
+      83%, 92% { opacity: 1; transform: scale(1) rotate(0); }
+      96%, 100% { opacity: 0; transform: scale(.9); }
+    }
+    @keyframes conf {
+      0%, 77% { opacity: 0; transform: translate(0,0) scale(.4); }
+      81% { opacity: 1; }
+      90% { opacity: 1; transform: translate(var(--dx), var(--dy)) scale(1) rotate(120deg); }
+      95%, 100% { opacity: 0; transform: translate(var(--dx), calc(var(--dy) + 14px)) scale(.8); }
+    }
+    @keyframes hand {
+      0%, 6% { transform: translate(0,0); opacity: 0; }
+      8% { opacity: .9; }
+      19% { transform: translate(70px,-6px); opacity: .9; }
+      21%, 36% { transform: translate(0,0); opacity: 0; }
+      38% { opacity: .9; }
+      49% { transform: translate(-70px,-6px); opacity: .9; }
+      51%, 100% { opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .c1, .c2, .c3, .hand, .sLikeA, .sPassB, .sLikeC, .conf { animation: none; }
+      .c2, .c3, .hand, .sLikeA, .sPassB, .sLikeC, .conf { opacity: 0; }
+      .burst { animation: none; opacity: 1; transform: none; }
+    }
+  </style>
+
+  <rect class="bg" x="4" y="4" width="312" height="222" rx="26"/>
+
+  <!-- back cards -->
+  <g transform="translate(0 8) rotate(-4 160 120)"><rect class="card" x="104" y="26" width="112" height="150" rx="14"/></g>
+  <g transform="translate(0 4) rotate(3 160 120)"><rect class="card" x="104" y="26" width="112" height="150" rx="14"/></g>
+
+  <!-- card C (bottom of the three animated cards) -->
+  <g class="c3">
+    <rect class="card" x="104" y="24" width="112" height="152" rx="14"/>
+    <rect class="pic2" x="111" y="31" width="98" height="92" rx="10"/>
+    <circle class="face" cx="160" cy="66" r="15"/>
+    <path class="face" d="M134 123c2-20 14-30 26-30s24 10 26 30z"/>
+    <text class="name" x="113" y="143">Sam, 29</text>
+    <rect class="line" x="113" y="152" width="70" height="5" rx="2.5"/>
+    <rect class="line2" x="113" y="162" width="48" height="5" rx="2.5"/>
+    <g class="sLikeC" opacity="0" transform="rotate(-12 128 52)"><rect x="114" y="42" width="50" height="20" rx="5" fill="none" stroke="#0b6b6f" stroke-width="2.5"/><text class="stamp" x="121" y="56" fill="#0b6b6f">LIKE</text></g>
+  </g>
+
+  <!-- card B -->
+  <g class="c2">
+    <rect class="card" x="104" y="24" width="112" height="152" rx="14"/>
+    <rect class="pic3" x="111" y="31" width="98" height="92" rx="10"/>
+    <circle class="face" cx="160" cy="66" r="15"/>
+    <path class="face" d="M134 123c2-20 14-30 26-30s24 10 26 30z"/>
+    <text class="name" x="113" y="143">Jonah, 34</text>
+    <rect class="line" x="113" y="152" width="70" height="5" rx="2.5"/>
+    <rect class="line2" x="113" y="162" width="48" height="5" rx="2.5"/>
+    <g class="sPassB" opacity="0" transform="rotate(12 192 52)"><rect x="156" y="42" width="52" height="20" rx="5" fill="none" stroke="#c2703e" stroke-width="2.5"/><text class="stamp" x="163" y="56" fill="#c2703e">PASS</text></g>
+  </g>
+
+  <!-- card A (top) -->
+  <g class="c1">
+    <rect class="card" x="104" y="24" width="112" height="152" rx="14"/>
+    <rect class="pic1" x="111" y="31" width="98" height="92" rx="10"/>
+    <circle class="face" cx="160" cy="66" r="15"/>
+    <path class="face" d="M134 123c2-20 14-30 26-30s24 10 26 30z"/>
+    <text class="name" x="113" y="143">Maya, 32</text>
+    <rect class="line" x="113" y="152" width="70" height="5" rx="2.5"/>
+    <rect class="line2" x="113" y="162" width="48" height="5" rx="2.5"/>
+    <g class="sLikeA" opacity="0" transform="rotate(-12 128 52)"><rect x="114" y="42" width="50" height="20" rx="5" fill="none" stroke="#0b6b6f" stroke-width="2.5"/><text class="stamp" x="121" y="56" fill="#0b6b6f">LIKE</text></g>
+  </g>
+
+  <!-- pass / like buttons -->
+  <circle class="btn" cx="128" cy="198" r="16"/>
+  <path class="pass" d="M122 192l12 12M134 192l-12 12"/>
+  <circle class="btn" cx="192" cy="198" r="16"/>
+  <path class="like" d="M192 206c-7-4.5-10-8-10-11.5a5 5 0 0 1 10-1.8 5 5 0 0 1 10 1.8c0 3.5-3 7-10 11.5z"/>
+
+  <!-- swipe hint dot -->
+  <circle class="hand" cx="160" cy="100" r="11" fill="#0b3d3f" opacity="0"/>
+
+  <!-- match burst -->
+  <g class="burst" opacity="0">
+    <rect class="burst-bg" x="78" y="70" width="164" height="70" rx="20"/>
+    <text class="burst-t" x="160" y="102" text-anchor="middle">It's a fumble!</text>
+    <text class="burst-s" x="160" y="120" text-anchor="middle">You both said yes.</text>
+    <path fill="#ff7aa8" d="M92 62c-4-2.6-6-4.6-6-6.6a2.9 2.9 0 0 1 6-1 2.9 2.9 0 0 1 6 1c0 2-2 4-6 6.6z"/>
+    <path fill="#ff7aa8" d="M230 150c-4-2.6-6-4.6-6-6.6a2.9 2.9 0 0 1 6-1 2.9 2.9 0 0 1 6 1c0 2-2 4-6 6.6z"/>
+  </g>
+  <g class="conf" style="--dx:-46px;--dy:-40px" opacity="0"><circle cx="120" cy="80" r="5" fill="#ffd23f"/></g>
+  <g class="conf" style="--dx:48px;--dy:-44px" opacity="0"><rect x="196" y="76" width="9" height="9" rx="2" fill="#f97316"/></g>
+  <g class="conf" style="--dx:-60px;--dy:10px" opacity="0"><circle cx="104" cy="112" r="4" fill="#ff7aa8"/></g>
+  <g class="conf" style="--dx:62px;--dy:14px" opacity="0"><circle cx="216" cy="110" r="4.5" fill="#14b8a6"/></g>
+  <g class="conf" style="--dx:-30px;--dy:52px" opacity="0"><rect x="130" y="140" width="8" height="8" rx="2" fill="#14b8a6"/></g>
+  <g class="conf" style="--dx:34px;--dy:54px" opacity="0"><circle cx="186" cy="142" r="4" fill="#ffd23f"/></g>
+  <g class="conf" style="--dx:8px;--dy:-62px" opacity="0"><circle cx="160" cy="60" r="3.5" fill="#f97316"/></g>
+</svg>

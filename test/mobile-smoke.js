@@ -35,7 +35,10 @@ async function flow(browser, url, label, shots) {
     const landing = await page.$eval('body', el => el.textContent);
     check('live landing has no "Live server" debug banner', !(await page.$('.modebar')) && !/Live server/.test(landing));
     check('live landing has no demo login / demo credentials', !(await page.$('#demologin')) && !/Just looking|demo@fumble\.app|fumble123/.test(landing));
-    check('live landing shows the new promise copy', landing.includes('No paywalling most compatible users, no dynamic like limits, no algorithmic obfuscation.') && !/Profiles written by humans/.test(landing));
+    check('live landing no longer shows the second promise line', !/No paywalling most compatible users|Profiles written by humans/.test(landing) && (await page.$$('.promises li')).length === 2);
+    const animOk = await page.$eval('.howanim', el => el.complete && el.naturalWidth > 0).catch(() => false);
+    check('live landing shows the animated how-it-works illustration', animOk);
+    if (shots) await page.screenshot({ path: path.join(OUT, shots + '-landing.png'), fullPage: true });
     const cfg = await (await fetch(url.replace(/\/$/, '') + '/api/config')).json();
     if (!cfg.requireInvite) check('invite code field hidden when sign-up is open', !(await page.$('#ainvite')));
   }
