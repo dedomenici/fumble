@@ -156,7 +156,7 @@ test('prompt 1 "What I\'m done with on dating apps" is mandatory when saving pro
 test('UI: Looking for section, gender chips incl. Spectrasexual, prompt pickers, portrait 3:4 photos', () => {
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'app.css'), 'utf8');
-  assert.match(js, /<legend>Looking for:<\/legend>/);
+  assert.match(js, /id="part-looking-for-h">Looking for<\/h3>/);
   assert.match(js, /chipsHtml\('interested', O\.genderPrefs/);
   assert.match(js, /childrenPrefSectionHtml\(/);
   assert.match(js, /<select class="promptq"/);

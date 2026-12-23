@@ -192,8 +192,15 @@
     if (nav) $$('.nav button').forEach(b => b.onclick = () => go(b.dataset.view));
   }
   function navHtml() {
-    const item = (v, ico, label) => '<button data-view="' + v + '" ' + (view === v ? 'aria-current="page"' : '') + '><span class="ico" aria-hidden="true">' + ico + '</span>' + label + '</button>';
-    return '<nav class="nav' + (me && me.isAdmin ? ' nav-admin' : ' nav-4') + '" aria-label="Main">' + item('discover', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="3" width="13" height="18" rx="2" transform="rotate(8 12 12)"/><rect x="4" y="3" width="13" height="18" rx="2" fill="var(--card)"/></svg>', 'Discover') + item('matches', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>', 'Matches') + item('invites', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M3 12h18M12 8v13M12 8c-2-4-6-4-6-1.5S9 8 12 8zm0 0c2-4 6-4 6-1.5S15 8 12 8z"/></svg>', 'Invites') + (me && me.isAdmin ? item('mod', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>', 'Mod') : '') + item('profile', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>', 'You') + '</nav>';
+    const item = (v, ico, label) => '<button data-view="' + v + '" ' + (view === v ? 'aria-current="page"' : '') + '><span class="ico" aria-hidden="true">' + ico + '</span><span class="nav-label">' + label + '</span></button>';
+    return '<nav class="nav' + (me && me.isAdmin ? ' nav-admin' : ' nav-5') + '" aria-label="Main">' +
+      item('discover', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="3" width="13" height="18" rx="2" transform="rotate(8 12 12)"/><rect x="4" y="3" width="13" height="18" rx="2" fill="var(--card)"/></svg>', 'Discover') +
+      item('matches', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>', 'Matches') +
+      item('invites', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M3 12h18M12 8v13M12 8c-2-4-6-4-6-1.5S9 8 12 8zm0 0c2-4 6-4 6-1.5S15 8 12 8z"/></svg>', 'Invites') +
+      item('profile', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>', 'Bio') +
+      item('prefs', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2" fill="var(--card)"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="var(--card)"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2" fill="var(--card)"/></svg>', 'Seeking') +
+      (me && me.isAdmin ? item('mod', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>', 'Mod') : '') +
+      '</nav>';
   }
   function topBar(right = '') {
     return '<div class="top" style="padding-left:0;padding-right:0"><div class="logo">' + esc(B.name) + '</div>' + right + '</div>';
@@ -398,7 +405,7 @@
       '<button type="button" class="filter-pill' + (active.length ? ' active' : '') + '" id="discover-children-btn" aria-haspopup="dialog">' +
       '<span class="filter-pill-k">Filters:</span> <strong id="discover-children-val">' + esc(pillText) + '</strong> <span aria-hidden="true">▾</span>' +
       '</button></div>';
-    shell(topBar('<button class="iconbtn" id="toprefs">Preferences</button>') + filterBar + '<div id="deckwrap"><p class="hint">Finding people…</p></div>', { nav: true });
+    shell(topBar('<button class="iconbtn" id="toprefs">Seeking</button>') + filterBar + '<div id="deckwrap"><p class="hint">Finding people…</p></div>', { nav: true });
     $('#toprefs').onclick = () => go('prefs');
     $('#discover-children-btn').onclick = () => openDiscoverFiltersSheet();
     let data;
@@ -1897,18 +1904,17 @@ $('#previewclose', o).focus();
 
   async function renderProfile(msg) {
     const onboarding = state.onboarding;
-    const p = me.prefs || O.defaultPrefs;
     const ynStatus = O.yesNoStatus || [{ id: '', label: 'Prefer not to say' }, { id: 'no', label: 'No' }, { id: 'yes', label: 'Yes' }];
     const polStatus = O.politicalViews || [{ id: '', label: 'Prefer not to say' }, { id: 'left', label: 'Left' }, { id: 'centre', label: 'Centre' }, { id: 'right', label: 'Right' }, { id: 'anarchist', label: 'Anarchist' }];
     const normOwn = v => (v === 'prefer_not' ? '' : (v || ''));
     shell(topBar(onboarding ? '' : '<button class="iconbtn" id="logout">Log out</button>') +
-      '<h2 class="section-title">' + (onboarding ? 'Make yourself at home' : 'Your profile') + '</h2>' +
-      (onboarding ? '<p class="hint">Tell people a bit about you, then pick who you’re looking for.</p>' : '') +
+      '<h2 class="section-title">' + (onboarding ? 'Make yourself at home' : 'Bio') + '</h2>' +
+      (onboarding ? '<p class="hint">Tell people a bit about you first — you’ll pick who you’re seeking next.</p>' : '') +
       '<div class="profilerow"><button type="button" class="btn small viewprofile" id="viewprofile"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg> View profile</button><span class="hint">See your card as others see it.</span></div>' +
       '<input type="file" id="photofile" accept="image/*" hidden>' +
       '<form id="profileform" novalidate>' +
       '<section class="profile-part" id="profile-about-you" aria-labelledby="part-about-you-h">' +
-      '<div class="part-header"><span class="part-step">Part 1</span><h3 class="part-heading" id="part-about-you-h">About you</h3></div>' +
+      '<div class="part-header"><h3 class="part-heading" id="part-about-you-h">About you</h3></div>' +
       '<h4 class="sub-heading">Photos</h4><p class="hint">Up to 5. The first one is your main photo. Drag photos to reorder, or use Crop to re-frame. Add a comment under any photo and it shows on that photo.</p><div class="photos" id="photos"></div>' +
       '<label for="pname">Display name</label><input id="pname" type="text" maxlength="40" value="' + esc(me.displayName) + '">' +
       '<label for="pdob">Date of birth <span class="labelnote">(only your age will be shown)</span></label><input id="pdob" type="date" value="' + esc(me.birthdate || '') + '">' +
@@ -1937,37 +1943,16 @@ $('#previewclose', o).focus();
       '<label for="pbio">Bio</label><textarea id="pbio" maxlength="600" placeholder="A few honest sentences. No need to be clever.">' + esc(me.bio || '') + '</textarea>' +
       promptEditorHtml(me.prompts) +
       '</section>' +
-      '<section class="profile-part" id="profile-looking-for" aria-labelledby="part-looking-for-h">' +
-      '<div class="part-header"><span class="part-step">Part 2</span><h3 class="part-heading" id="part-looking-for-h">Looking for</h3></div>' +
-      '<label>Gender types</label>' + chipsHtml('interested', O.genderPrefs, genderPrefSelection(p.interestedIn), true) + '<div class="hint">Pick any that fit, or choose Everyone to see everyone.</div>' +
-      '<label>Sexual orientations</label>' + chipsHtml('preforient', O.sexualOrientations || [], me.prefOrientations || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
-      '<label>Relationship types</label>' + chipsHtml('prefrel', O.relationshipTypes, me.prefRelationshipTypes || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
-      lookingForLifestyleHtml('lf-', me) +
-      '<label for="pagemin">Age range: <span id="pagelabel">' + p.ageMin + ' – ' + p.ageMax + '</span></label>' +
-      '<div class="range-row"><span>18</span><input id="pagemin" type="range" min="18" max="99" value="' + p.ageMin + '" aria-label="Minimum age"><input id="pagemax" type="range" min="18" max="99" value="' + p.ageMax + '" aria-label="Maximum age"><span>99</span></div>' +
-      '<label>What I hope to find</label>' + chipsHtml('looking', O.lookingFor, p.lookingFor || [], true) + '<div class="hint">Leave empty to see everyone.</div>' +
-      '<label>Distance</label>' + chipsHtml('distance', O.distances.map(d => ({ id: d.km, label: d.label })), [p.maxDistanceKm || 0], false) +
-      '</section>' +
       (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') +
-      '<div style="margin-top:20px"><button class="btn primary block" type="submit">' + (onboarding ? 'Save and start looking' : 'Save profile') + '</button></div>' +
+      '<div style="margin-top:20px"><button class="btn primary block" type="submit">' + (onboarding ? 'Next: Seeking' : 'Save profile') + '</button></div>' +
       '</form>' +
-      (onboarding ? '' : '<div style="margin-top:12px"><button class="btn ghost block" id="goprefs">Preferences only</button></div>') +
       settingsHtml(), { nav: !onboarding });
     bindChips(root);
-    bindPoliticsPref(root, 'lf-politics');
-    $$('[data-chips="interested"] .chip').forEach(ch => ch.addEventListener('click', () => {
-      const all = $$('[data-chips="interested"] .chip');
-      if (ch.dataset.val === 'everyone' && ch.getAttribute('aria-pressed') === 'true') all.forEach(c => { if (c !== ch) c.setAttribute('aria-pressed', 'false'); });
-      else if (ch.dataset.val !== 'everyone' && ch.getAttribute('aria-pressed') === 'true') all.forEach(c => { if (c.dataset.val === 'everyone') c.setAttribute('aria-pressed', 'false'); });
-    }));
-    const updAge = () => { let a = +$('#pagemin').value, b = +$('#pagemax').value; $('#pagelabel').textContent = Math.min(a, b) + ' – ' + Math.max(a, b); };
-    $('#pagemin').oninput = updAge; $('#pagemax').oninput = updAge;
     bindInterestPicker();
     bindPromptEditor();
     bindLocationField();
     drawPhotos();
     if ($('#logout')) $('#logout').onclick = async () => { await api.logout(); me = null; state.onboarding = false; renderWelcome(); };
-    if ($('#goprefs')) $('#goprefs').onclick = () => go('prefs');
     if ($('#viewprofile')) $('#viewprofile').onclick = () => openProfilePreview();
     bindSettings();
     $('#photofile').onchange = async e => {
@@ -1987,8 +1972,6 @@ $('#previewclose', o).focus();
       e.preventDefault();
       const prompts = collectPrompts();
       if (!prompts[MANDATORY_PROMPT].trim()) { renderProfile('Please answer prompt 1, “' + promptLabel(MANDATORY_PROMPT) + '”. It’s required.'); const t = $('#pp_' + MANDATORY_PROMPT); if (t) t.focus(); return; }
-      const a = +$('#pagemin').value, b = +$('#pagemax').value;
-      const lf = readLookingForLifestyle('lf-', root);
       try {
         const r = await api.updateProfile({
           displayName: $('#pname').value,
@@ -2009,29 +1992,9 @@ $('#previewclose', o).focus();
           relationshipTypes: chipValues('reltypes'),
           interests: interestDraft.slice(),
         });
-        const pr = await api.updatePreferences({
-          interestedIn: chipValues('interested').length ? chipValues('interested') : ['everyone'],
-          ageMin: Math.min(a, b),
-          ageMax: Math.max(a, b),
-          lookingFor: chipValues('looking'),
-          maxDistanceKm: Number(chipValues('distance')[0] || 0),
-          prefRelationshipTypes: chipValues('prefrel'),
-          prefOrientations: chipValues('preforient'),
-          ...lf,
-        });
-        me = Object.assign(r.user, {
-          prefs: pr.prefs,
-          prefChildren: pr.prefChildren,
-          prefSmokes: pr.prefSmokes,
-          prefDrinks: pr.prefDrinks,
-          prefDrugs: pr.prefDrugs,
-          prefReligious: pr.prefReligious,
-          prefPolitics: pr.prefPolitics,
-          prefRelationshipTypes: pr.prefRelationshipTypes,
-          prefOrientations: pr.prefOrientations,
-        });
+        me = r.user;
         toast('Profile saved.');
-        if (onboarding) { state.onboarding = false; go('discover'); } else renderProfile();
+        if (onboarding) go('prefs'); else renderProfile();
       } catch (err) { renderProfile(err.message); }
     };
   }
@@ -2211,23 +2174,25 @@ $('#previewclose', o).focus();
     if ($('#resetlocal')) $('#resetlocal').onclick = async () => { if (confirm('Reset the local preview? This clears accounts, swipes and chats saved in this browser.')) { await api.resetLocal(); me = null; renderWelcome(); } };
   }
 
-  // ---------- preferences ----------
+  // ---------- seeking / preferences ----------
   async function renderPrefs(msg) {
     const p = me.prefs || O.defaultPrefs;
-    shell(topBar() + '<h2 class="section-title">Preferences</h2>' +
+    shell(topBar() + '<h2 class="section-title">Seeking</h2>' +
+      (state.onboarding ? '<p class="hint">Pick who you’re looking for. You can change this anytime.</p>' : '') +
       '<form id="prefsform" novalidate>' +
-      '<fieldset class="lookingfor"><legend>Looking for:</legend>' +
+      '<section class="profile-part" id="profile-looking-for" aria-labelledby="part-looking-for-h">' +
+      '<div class="part-header"><h3 class="part-heading" id="part-looking-for-h">Looking for</h3></div>' +
       '<label>Gender types</label>' + chipsHtml('interested', O.genderPrefs, genderPrefSelection(p.interestedIn), true) + '<div class="hint">Pick any that fit, or choose Everyone (or leave all unselected) to see everyone.</div>' +
       '<label>Sexual orientations</label>' + chipsHtml('preforient', O.sexualOrientations || [], me.prefOrientations || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
       '<label>Relationship types</label>' + chipsHtml('prefrel', O.relationshipTypes, me.prefRelationshipTypes || [], true) + '<div class="hint">Leave all unselected to see everyone.</div>' +
-      '</fieldset>' +
-      '<fieldset class="lookingfor"><legend>Lifestyle &amp; views</legend>' + lookingForLifestyleHtml('pref-', me) + '</fieldset>' +
+      lookingForLifestyleHtml('pref-', me) +
       '<label for="agemin">Age range: <span id="agelabel">' + p.ageMin + ' – ' + p.ageMax + '</span></label>' +
       '<div class="range-row"><span>18</span><input id="agemin" type="range" min="18" max="99" value="' + p.ageMin + '" aria-label="Minimum age"><input id="agemax" type="range" min="18" max="99" value="' + p.ageMax + '" aria-label="Maximum age"><span>99</span></div>' +
       '<label>What I hope to find</label>' + chipsHtml('looking', O.lookingFor, p.lookingFor || [], true) + '<div class="hint">Leave empty to see everyone.</div>' +
       '<label>Distance</label>' + chipsHtml('distance', O.distances.map(d => ({ id: d.km, label: d.label })), [p.maxDistanceKm || 0], false) +
+      '</section>' +
       (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') +
-      '<div style="margin-top:22px"><button class="btn primary block" type="submit">' + (state.onboarding ? 'Save and start looking' : 'Save preferences') + '</button></div>' +
+      '<div style="margin-top:20px"><button class="btn primary block" type="submit">' + (state.onboarding ? 'Save and start looking' : 'Save preferences') + '</button></div>' +
       '</form>', { nav: !state.onboarding });
     bindChips(root);
     bindPoliticsPref(root, 'pref-politics');

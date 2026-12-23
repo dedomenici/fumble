@@ -80,7 +80,8 @@ img { display: block; max-width: 100%; }
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; background: rgba(255,255,255,.92); backdrop-filter: blur(12px);
   border-top: 1px solid var(--line); padding: 8px 12px calc(8px + var(--safe-b)); z-index: 20; }
 @media (min-width: 760px) { .nav { position: absolute; } }
-.nav button { background: none; border: 0; padding: 7px 0 6px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px; font-weight: 600; color: var(--muted); border-radius: 14px; transition: background .15s, color .15s; }
+.nav button { background: none; border: 0; padding: 7px 2px 6px; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px; font-weight: 600; color: var(--muted); border-radius: 14px; white-space: nowrap; transition: background .15s, color .15s; }
+.nav button .nav-label { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; }
 .nav button .ico { font-size: 20px; line-height: 1; display: grid; place-items: center; }
 .nav button[aria-current="page"] { color: var(--teal); background: var(--teal-soft); font-weight: 700; }
 .nav .badge { position: absolute; margin-left: 22px; margin-top: -4px; background: var(--pink-d); color: #fff; border-radius: 99px; font-size: 10px; padding: 0 5px; }
@@ -231,8 +232,10 @@ details.settings summary { cursor: pointer; font-weight: 700; }
 
 /* invites, moderator thread and admin tools */
 .nav.nav-4 { grid-template-columns: repeat(4, 1fr); }
-.nav.nav-admin { grid-template-columns: repeat(5, 1fr); }
-.nav.nav-admin button, .nav.nav-4 button { font-size: 11px; }
+.nav.nav-5 { grid-template-columns: repeat(5, 1fr); gap: 4px; padding-left: 10px; padding-right: 10px; }
+.nav.nav-admin { grid-template-columns: repeat(6, 1fr); gap: 3px; padding-left: 8px; padding-right: 8px; }
+.nav.nav-4 button, .nav.nav-5 button { font-size: 11px; }
+.nav.nav-admin button { font-size: 10.5px; }
 .panel { background: var(--surface, #fff); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-top: 12px; }
 .big-stat { font-size: 22px; font-weight: 800; color: var(--teal); margin-bottom: 4px; }
 .invitelist, .joinedlist { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 8px; }
@@ -473,7 +476,7 @@ fieldset.lookingfor label:first-of-type { margin-top: 6px; }
 /* profile setup: comment field under each photo tile */
 .phcell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .phcap { display: flex; gap: 3px; align-items: stretch; }
-.phcapinput { flex: 1; min-width: 0; width: 100%; font: inherit; font-size: 12px; padding: 5px 7px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.phcap .phcapinput { flex: 1; min-width: 0; width: 100%; font: inherit; font-size: 11px; padding: 5px 7px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .phcapinput::placeholder { color: var(--muted); }
 .phcapinput:focus { outline: 2px solid var(--teal); outline-offset: 0; border-color: var(--teal); }
 .phcapsave { border: 0; border-radius: 9px; background: var(--teal); color: #fff; font: inherit; font-size: 11px; font-weight: 700; padding: 0 7px; cursor: pointer; }

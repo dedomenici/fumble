@@ -205,15 +205,30 @@ test('admin users endpoint exposes violentSexualOffence disclosure for Mod tab',
   assert.equal(u.violentSexualOffence, 'yes');
 });
 
-test('UI splits Profile setup into About you and Looking for with all lifestyle, political and safety controls', () => {
+test('UI separates Bio (About you) and Seeking (Looking for) into dedicated bottom tabs with all lifestyle, political and safety controls', () => {
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
-  assert.match(js, /id="profile-about-you"/);
-  assert.match(js, /id="profile-looking-for"/);
-  assert.match(js, /Do they have children?/);
-  assert.match(js, /Do they smoke?/);
-  assert.match(js, /Do they drink?/);
-  assert.match(js, /Do they use drugs?/);
-  assert.match(js, /Are they religious?/);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'app.css'), 'utf8');
+  // Bottom nav has separate Bio (profile) and Seeking (prefs) tabs
+  assert.match(js, /item\('profile',[^\n]+?'Bio'\)/);
+  assert.match(js, /item\('prefs',[^\n]+?'Seeking'\)/);
+  assert.match(js, /class="nav' \+ \(me && me\.isAdmin \? ' nav-admin' : ' nav-5'\)/);
+  // Bio (renderProfile) has About you and no duplicate Looking for block
+  const profileFn = js.slice(js.indexOf('async function renderProfile'), js.indexOf('function showPendingPreviews'));
+  assert.match(profileFn, /id="profile-about-you"/);
+  assert.doesNotMatch(profileFn, /id="profile-looking-for"/);
+  // Seeking (renderPrefs) has Seeking heading and Looking for section
+  const prefsFn = js.slice(js.indexOf('async function renderPrefs'), js.indexOf('// ---------- invites'));
+  assert.match(prefsFn, /<h2 class="section-title">Seeking<\/h2>/);
+  assert.match(prefsFn, /id="profile-looking-for"/);
+  // All lifestyle, political and safety controls exist
+  assert.match(js, /Do they have children\?/);
+  assert.match(js, /Do they smoke\?/);
+  assert.match(js, /Do they drink\?/);
+  assert.match(js, /Do they use drugs\?/);
+  assert.match(js, /Are they religious\?/);
   assert.match(js, /Political views/);
-  assert.match(js, /Have you ever been convicted of a violent or sexual offence?/);
+  assert.match(js, /Have you ever been convicted of a violent or sexual offence\?/);
+  // Photo caption input matches Crop button font size (11px)
+  assert.match(css, /\.ph \.cropbtn\s*\{[^}]*font-size:\s*11px/);
+  assert.match(css, /\.phcap \.phcapinput\s*\{[^}]*font-size:\s*11px/);
 });

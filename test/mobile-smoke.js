@@ -153,21 +153,23 @@ async function flow(browser, url, label, shots) {
   check('profile: interests picked + custom added once (' + picked.join(', ') + ')', JSON.stringify(picked) === JSON.stringify(['Film & cinema', 'Books', 'pottery classes']) && !!(await page.$('#profileform')));
   const tile = await page.$eval('#photos .ph[data-id]', el => { const b = el.getBoundingClientRect(); return b.width / b.height; });
   check('profile setup: photo tiles are 3:4 portrait (' + tile.toFixed(3) + ')', Math.abs(tile - 3 / 4) < 0.03);
-  // Verify two-part Profile setup: Part 1 About you + Part 2 Looking for
-  const parts = await page.evaluate(() => ({
-    aboutH: (document.querySelector('#profile-about-you .part-heading') || {}).textContent || '',
-    lookingH: (document.querySelector('#profile-looking-for .part-heading') || {}).textContent || '',
-    ownSelects: ['#phaschildren', '#psmokes', '#pdrinks', '#pdrugs', '#preligious', '#ppolitics'].every(s => !!document.querySelector('#profile-about-you ' + s)),
-    offenceLabel: (document.querySelector('#offence-field label') || {}).textContent || '',
-    offenceBtns: [...document.querySelectorAll('[data-chips=offence] .chip')].map(c => c.textContent),
-    lfSelects: ['#lf-children', '#lf-smokes', '#lf-drinks', '#lf-drugs', '#lf-religious'].every(s => !!document.querySelector('#profile-looking-for ' + s)),
-    lfPolitics: [...document.querySelectorAll('[data-chips="lf-politics"] .chip')].map(c => c.textContent),
-    orient: [...document.querySelectorAll('#profile-looking-for [data-chips=preforient] .chip')].map(c => c.textContent),
-    genders: [...document.querySelectorAll('#profile-looking-for [data-chips=interested] .chip')].map(c => c.textContent),
-  }));
-  check('profile setup: split into Part 1 "About you" and Part 2 "Looking for"', parts.aboutH === 'About you' && parts.lookingH === 'Looking for');
-  check('About you: all 6 lifestyle/political dropdowns + violent/sexual offence Yes/No click box present', parts.ownSelects && /violent or sexual offence/i.test(parts.offenceLabel) && parts.offenceBtns.includes('Yes') && parts.offenceBtns.includes('No'));
-  check('Looking for: all 5 dropdowns + Political views click boxes (' + parts.lfPolitics.join(' / ') + ') + Sexual orientations', parts.lfSelects && parts.lfPolitics.includes("Don't care") && parts.lfPolitics.includes('Anarchist') && parts.orient.includes('Spectrasexual') && parts.genders.includes('Spectragender'));
+  // Verify Bio (About you) setup has About you only (no duplicate Looking for) + matching photo caption / Crop font sizes
+  const bioParts = await page.evaluate(() => {
+    const crop = document.querySelector('#photos .ph .cropbtn');
+    const cap = document.querySelector('#photos .phcapinput');
+    return {
+      aboutH: (document.querySelector('#profile-about-you .part-heading') || {}).textContent || '',
+      hasDuplicateLooking: !!document.querySelector('#profile-looking-for'),
+      ownSelects: ['#phaschildren', '#psmokes', '#pdrinks', '#pdrugs', '#preligious', '#ppolitics'].every(s => !!document.querySelector('#profile-about-you ' + s)),
+      offenceLabel: (document.querySelector('#offence-field label') || {}).textContent || '',
+      offenceBtns: [...document.querySelectorAll('[data-chips=offence] .chip')].map(c => c.textContent),
+      cropFs: crop ? getComputedStyle(crop).fontSize : '',
+      capFs: cap ? getComputedStyle(cap).fontSize : '',
+    };
+  });
+  check('Bio setup: shows "About you" without duplicate Looking for block', bioParts.aboutH === 'About you' && !bioParts.hasDuplicateLooking);
+  check('About you: all 6 lifestyle/political dropdowns + violent/sexual offence Yes/No click box present', bioParts.ownSelects && /violent or sexual offence/i.test(bioParts.offenceLabel) && bioParts.offenceBtns.includes('Yes') && bioParts.offenceBtns.includes('No'));
+  check('Bio photos: "Add comment" font size matches Crop button (' + bioParts.capFs + ' === ' + bioParts.cropFs + ')', !!bioParts.cropFs && bioParts.capFs === bioParts.cropFs);
   await page.select('#psmokes', 'no');
   await page.select('#pdrinks', 'yes');
   await page.select('#pdrugs', 'no');
@@ -176,7 +178,39 @@ async function flow(browser, url, label, shots) {
   await page.click('[data-chips=offence] .chip[data-val=no]');
   if (shots) await page.screenshot({ path: path.join(OUT, shots + '-profile.png'), fullPage: true });
   await page.click('#profileform button[type=submit]');
+  // Onboarding advances to Seeking (Looking for)
+  await page.waitForSelector('#prefsform #profile-looking-for');
+  const seekingParts = await page.evaluate(() => ({
+    title: (document.querySelector('.section-title') || {}).textContent || '',
+    lookingH: (document.querySelector('#profile-looking-for .part-heading') || {}).textContent || '',
+    lfSelects: ['#pref-children', '#pref-smokes', '#pref-drinks', '#pref-drugs', '#pref-religious'].every(s => !!document.querySelector('#profile-looking-for ' + s)),
+    lfPolitics: [...document.querySelectorAll('[data-chips="pref-politics"] .chip')].map(c => c.textContent),
+    orient: [...document.querySelectorAll('#profile-looking-for [data-chips=preforient] .chip')].map(c => c.textContent),
+    genders: [...document.querySelectorAll('#profile-looking-for [data-chips=interested] .chip')].map(c => c.textContent),
+  }));
+  check('Seeking setup: heading is "Seeking" with "Looking for" section', seekingParts.title === 'Seeking' && seekingParts.lookingH === 'Looking for');
+  check('Looking for: all 5 dropdowns + Political views click boxes (' + seekingParts.lfPolitics.join(' / ') + ') + Sexual orientations', seekingParts.lfSelects && seekingParts.lfPolitics.includes("Don't care") && seekingParts.lfPolitics.includes('Anarchist') && seekingParts.orient.includes('Spectrasexual') && seekingParts.genders.includes('Spectragender'));
+  if (shots) await page.screenshot({ path: path.join(OUT, shots + '-seeking.png'), fullPage: true });
+  await page.click('#prefsform button[type=submit]');
   await page.waitForSelector('.deck .card.top, .empty');
+  // Verify 5-tab bottom nav (Discover, Matches, Invites, Bio, Seeking) fits cleanly at 390px without overflow or wrapping
+  const nav5 = await page.evaluate(() => {
+    const nav = document.querySelector('.nav');
+    const btns = [...document.querySelectorAll('.nav button')];
+    const labels = btns.map(b => b.textContent.trim());
+    const views = btns.map(b => b.dataset.view);
+    const fits = btns.every(b => {
+      const lbl = b.querySelector('.nav-label') || b;
+      return lbl.scrollWidth <= lbl.clientWidth + 1 && b.getBoundingClientRect().height <= 64;
+    });
+    const navOverflow = nav ? nav.scrollWidth > nav.clientWidth + 1 : true;
+    const docOverflow = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+    return { labels, views, fits, navOverflow, docOverflow };
+  });
+  check('bottom nav (regular user): 5 tabs (' + nav5.labels.join(', ') + ') fit cleanly at 390px with no overflow',
+    JSON.stringify(nav5.views) === JSON.stringify(['discover', 'matches', 'invites', 'profile', 'prefs']) &&
+    JSON.stringify(nav5.labels) === JSON.stringify(['Discover', 'Matches', 'Invites', 'Bio', 'Seeking']) &&
+    nav5.fits && !nav5.navOverflow && !nav5.docOverflow);
   const first = await page.$eval('.card.top .name', el => el.textContent).catch(() => '');
   check('discover deck shows candidates (first: ' + first.trim() + ')', /Maya|Jonah/.test(first));
 
@@ -631,7 +665,7 @@ async function flow(browser, url, label, shots) {
     const c1 = await cst();
     check('discover: card scrolls as one (' + c0.overflow + '), swiping up on the profile text scrolls the photo up and away (photo visible ' + c0.shown + 'px -> ' + c1.shown + 'px), photo not sticky (' + c1.sticky + ')', c0.scrollable && c1.top > 50 && c1.shown < c0.shown - 50 && c1.sticky !== 'sticky' && c1.sticky !== 'fixed' && c1.id === c0.id);
     if (shots) await page.screenshot({ path: path.join(OUT, shots + '-unified-scroll.png') });
-    await page.$eval('.deck .card.top', c => { c.scrollTop = 0; }); await sleep(300);
+    await page.$eval('.deck .card.top', c => { c.scrollTop = 0; const r = c.querySelector('.photoreel'); if (r) r.scrollTop = 0; }); await sleep(300);
     if (c0.slides > 1) {
       const pb = await (await page.$('.deck .card.top .photoreel')).boundingBox();
       await page.touchscreen.tap(pb.x + pb.width / 2, pb.y + pb.height * 0.75); await sleep(900);
@@ -672,16 +706,31 @@ async function flow(browser, url, label, shots) {
     }
   }
 
-  // Lifestyle & political filters: Profile About you / Looking for persistence + Discover Filters sheet
+  // Lifestyle & political filters: Bio tab persistence + Seeking tab persistence + Discover Filters sheet
   await page.click('.nav button[data-view=profile]');
-  await page.waitForSelector('#profile-looking-for');
+  await page.waitForSelector('#profile-about-you');
   const profSaved = await page.evaluate(() => ({
+    hasLooking: !!document.querySelector('#profile-looking-for'),
     smokes: (document.querySelector('#psmokes') || {}).value,
     drugs: (document.querySelector('#pdrugs') || {}).value,
     politics: (document.querySelector('#ppolitics') || {}).value,
     offence: ((document.querySelector('[data-chips=offence] .chip[aria-pressed="true"]') || {}).dataset || {}).val || '',
   }));
-  check('profile: About you lifestyle, politics & offence answer persist (' + JSON.stringify(profSaved) + ')', profSaved.smokes === 'no' && profSaved.drugs === 'no' && profSaved.politics === 'left' && profSaved.offence === 'no');
+  check('Bio tab: About you lifestyle, politics & offence answer persist without Looking for block (' + JSON.stringify(profSaved) + ')', !profSaved.hasLooking && profSaved.smokes === 'no' && profSaved.drugs === 'no' && profSaved.politics === 'left' && profSaved.offence === 'no');
+
+  // Tap Seeking tab in bottom nav, save a preference, and confirm it applies
+  await page.click('.nav button[data-view=prefs]');
+  await page.waitForSelector('#prefsform #profile-looking-for');
+  await page.select('#pref-smokes', 'no');
+  await page.click('#prefsform button[type=submit]');
+  await page.waitForSelector('.deck .card.top, .empty');
+  await page.click('.nav button[data-view=prefs]');
+  await page.waitForSelector('#prefsform #pref-smokes');
+  const seekingSaved = await page.$eval('#pref-smokes', el => el.value);
+  check('Seeking tab: preferences save cleanly and persist (' + seekingSaved + ')', seekingSaved === 'no');
+  await page.select('#pref-smokes', 'any');
+  await page.click('#prefsform button[type=submit]');
+  await page.waitForSelector('.deck .card.top, .empty');
 
   await page.click('.nav button[data-view=discover]');
   await page.waitForSelector('#discover-children-btn');
@@ -769,7 +818,24 @@ async function flow(browser, url, label, shots) {
     }
   } else check('mod tab appears for the admin account', true);
   if (isAdminNow) {
-    await page.click('.nav button[data-view=mod]');
+      const nav6 = await page.evaluate(() => {
+        const nav = document.querySelector('.nav');
+        const btns = [...document.querySelectorAll('.nav button')];
+        const labels = btns.map(b => b.textContent.trim());
+        const views = btns.map(b => b.dataset.view);
+        const fits = btns.every(b => {
+          const lbl = b.querySelector('.nav-label') || b;
+          return lbl.scrollWidth <= lbl.clientWidth + 1 && b.getBoundingClientRect().height <= 64;
+        });
+        const navOverflow = nav ? nav.scrollWidth > nav.clientWidth + 1 : true;
+        const docOverflow = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+        return { labels, views, fits, navOverflow, docOverflow };
+      });
+      check('bottom nav (admin with Mod): 6 tabs (' + nav6.labels.join(', ') + ') fit cleanly at 390px with no overflow',
+        JSON.stringify(nav6.views) === JSON.stringify(['discover', 'matches', 'invites', 'profile', 'prefs', 'mod']) &&
+        JSON.stringify(nav6.labels) === JSON.stringify(['Discover', 'Matches', 'Invites', 'Bio', 'Seeking', 'Mod']) &&
+        nav6.fits && !nav6.navOverflow && !nav6.docOverflow);
+      await page.click('.nav button[data-view=mod]');
     await page.waitForSelector('#debugbody dl');
     const dbg = await page.$eval('#debugpanel', el => el.textContent);
     check('mod: Debug & Demo Mode panel shows server info', /Debug & Demo Mode/.test(dbg) && /Storage/.test(dbg) && /Users/.test(dbg));
