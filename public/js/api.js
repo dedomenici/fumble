@@ -43,7 +43,7 @@
       const walk = o => {
         if (!o || typeof o !== 'object') return;
         if (Array.isArray(o)) return o.forEach(walk);
-        if (o.url && typeof o.url === 'string' && o.url.startsWith('/api/photos/')) o.url = base + o.url + (crossSite && gate ? '?g=' + encodeURIComponent(gate) : '');
+        if (o.url && typeof o.url === 'string' && o.url.startsWith('/api/photos/')) o.url = base + o.url + (crossSite && gate ? (o.url.includes('?') ? '&' : '?') + 'g=' + encodeURIComponent(gate) : '');
         Object.values(o).forEach(walk);
       };
       walk(obj); return obj;
@@ -73,6 +73,7 @@
       uploadPhotos: files => { const fd = new FormData(); [...files].forEach(f => fd.append('photos', f, f.name || 'photo.jpg')); return req('POST', '/api/me/photos', fd, true).then(fixPhotos); },
       deletePhoto: id => req('DELETE', '/api/me/photos/' + encodeURIComponent(id)).then(fixPhotos),
       reorderPhotos: ids => req('PUT', '/api/me/photos/order', { ids }).then(fixPhotos),
+      replacePhoto: (id, file) => { const fd = new FormData(); fd.append('photo', file, file.name || 'photo.jpg'); return req('PUT', '/api/me/photos/' + encodeURIComponent(id), fd, true).then(fixPhotos); },
       discover: () => req('GET', '/api/discover').then(fixPhotos),
       swipe: (userId, direction) => req('POST', '/api/swipe', { userId, direction }).then(fixPhotos),
       resetPasses: () => req('POST', '/api/discover/reset-passes'),

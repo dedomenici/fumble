@@ -53,13 +53,37 @@ async function flow(browser, url, label, shots) {
   await page.waitForSelector('#profileform');
   check('sign up leads to profile setup', true);
 
-  // Photo upload with preview
+  // Photo upload opens the Zoom & crop modal first
+  const cropSave = async (label) => {
+    await page.waitForSelector('#cropmodal #cropframe', { timeout: 5000 }).catch(() => {});
+    const ok = !!(await page.$('#cropmodal #cropframe'));
+    check(label + ': Zoom & crop modal opens', ok);
+    if (!ok) return;
+    const geo = await page.evaluate(() => {
+      const f = document.getElementById('cropframe'); const b = f.getBoundingClientRect();
+      return { ratio: b.width / b.height, ta: getComputedStyle(f).touchAction, min: document.getElementById('cropzoom').min, max: document.getElementById('cropzoom').max, inView: b.left >= 0 && b.right <= document.documentElement.clientWidth };
+    });
+    check(label + ': crop frame is 4:5 portrait (' + geo.ratio.toFixed(3) + '), touch-action none (' + geo.ta + '), zoom 1–3×, fits screen', Math.abs(geo.ratio - 0.8) < 0.02 && geo.ta === 'none' && geo.min === '1' && geo.max === '3' && geo.inView);
+    return true;
+  };
   const input = await page.$('#photofile');
   await input.uploadFile(path.join(__dirname, '..', 'public', 'demo', 'robin.jpg'));
+  if (await cropSave('new photo')) {
+    if (shots) { await sleep(300); await page.screenshot({ path: path.join(OUT, shots + '-crop.png') }); }
+    // Drag to pan, then zoom with the slider
+    const fb = await (await page.$('#cropframe')).boundingBox();
+    await page.mouse.move(fb.x + fb.width / 2, fb.y + fb.height / 2); await page.mouse.down();
+    await page.mouse.move(fb.x + fb.width / 2 + 20, fb.y + fb.height / 2 - 25, { steps: 5 }); await page.mouse.up();
+    await page.$eval('#cropzoom', el => { el.value = '1.8'; el.dispatchEvent(new Event('input')); });
+    check('crop: zoom slider updates the zoom label (' + (await page.$eval('#cropzoomval', el => el.textContent)) + ')', (await page.$eval('#cropzoomval', el => el.textContent)).startsWith('1.8'));
+    await page.click('#cropsave');
+  }
   await page.waitForFunction(() => document.querySelectorAll('#photos .ph[data-id]').length === 1);
-  check('photo uploaded and shown', true);
+  check('photo cropped, uploaded and shown', !(await page.$('#cropmodal')));
   const input2 = await page.$('#photofile');
   await input2.uploadFile(path.join(__dirname, '..', 'public', 'demo', 'leila.jpg'));
+  await page.waitForSelector('#cropmodal #cropsave');
+  await page.click('#cropsave');
   await page.waitForFunction(() => document.querySelectorAll('#photos .ph[data-id]').length === 2);
   await page.click('#photos .ph:nth-child(2) [data-move="-1"]');
   await sleep(400);
@@ -118,6 +142,42 @@ async function flow(browser, url, label, shots) {
   if (shots) await page.screenshot({ path: path.join(OUT, shots + '-discover.png') });
   await page.click('.nav button[data-view=profile]');
   await page.waitForSelector('#profileform');
+  // View profile preview
+  check('profile: View profile button near the top', !!(await page.$('#viewprofile')));
+  await page.click('#viewprofile');
+  await page.waitForSelector('#profilepreview .card', { timeout: 5000 }).catch(() => {});
+  const pv = await page.evaluate(() => {
+    const o = document.getElementById('profilepreview'); if (!o) return null;
+    const card = o.querySelector('.card');
+    return { name: card.querySelector('.name').textContent.trim(), photos: card.querySelectorAll('.dots i').length, report: !!o.querySelector('.reportflag'), actions: !!o.querySelector('.round'), close: !!o.querySelector('#previewclose'), badges: o.querySelectorAll('.previewbadges .badge').length, bio: !!card.querySelector('.bio'), src: card.querySelector('.photo img').getAttribute('src') };
+  });
+  check('preview: modal shows own card (' + (pv && pv.name) + ') with bio, no Report / Pass / Like, Close button', !!pv && /^Casey/.test(pv.name) && pv.bio && !pv.report && !pv.actions && pv.close);
+  if (pv && pv.photos > 1) {
+    await page.click('#profilepreview .tap.next');
+    await sleep(200);
+    const src2 = await page.$eval('#profilepreview .photo img', el => el.getAttribute('src'));
+    const dot = await page.$eval('#profilepreview .dots i.on', el => [...el.parentNode.children].indexOf(el));
+    check('preview: tapping the right side flips to the next photo', src2 !== pv.src && dot === 1);
+    await page.click('#profilepreview .dots i');
+    await sleep(200);
+    check('preview: tapping a dot jumps back to that photo', (await page.$eval('#profilepreview .photo img', el => el.getAttribute('src'))) === pv.src);
+  }
+  if (shots) await page.screenshot({ path: path.join(OUT, shots + '-preview.png') });
+  if (pv) { await page.click('#previewclose'); await sleep(150); }
+  check('preview: Close (×) closes the modal', !(await page.$('#profilepreview')));
+  // Re-crop an existing photo (Crop button) keeps its slot
+  const idsBefore = await page.$$eval('#photos .ph[data-id]', els => els.map(e => e.dataset.id));
+  const srcBefore = await page.$eval('#photos .ph[data-id] img', el => el.src);
+  check('profile: each photo has a Crop button (' + (await page.$$('#photos [data-crop]')).length + ')', (await page.$$('#photos [data-crop]')).length === idsBefore.length && idsBefore.length > 0);
+  await page.click('#photos .ph[data-id] [data-crop]');
+  if (await cropSave('re-crop')) {
+    await page.click('#cropsave');
+    await page.waitForFunction(src => { const i = document.querySelector('#photos .ph[data-id] img'); return !document.getElementById('cropmodal') && i && i.src !== src; }, { timeout: 8000 }, srcBefore).catch(() => {});
+    const idsAfter = await page.$$eval('#photos .ph[data-id]', els => els.map(e => e.dataset.id));
+    const srcAfter = await page.$eval('#photos .ph[data-id] img', el => el.src);
+    check('re-crop: photo replaced in the same slot with the new image', JSON.stringify(idsAfter) === JSON.stringify(idsBefore) && srcAfter !== srcBefore);
+  }
+  if (shots) await page.screenshot({ path: path.join(OUT, shots + '-profile-photos.png'), fullPage: true });
   // Password Show/Hide toggle (checked on the Log in tab after logout, below) and Discover undo layout
   await page.click('.nav button[data-view=discover]');
   await page.waitForSelector('.deck .card.top, .empty');

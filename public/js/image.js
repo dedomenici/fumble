@@ -57,5 +57,43 @@
     return new File([best], base + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });
   }
 
-  window.FumbleImage = { compressPhoto, MAX_DIM, TARGET_BYTES };
+  // ---------- zoom & crop ----------
+  // Loads a photo (File/Blob) for the crop editor. Returns { src, width, height, release }.
+  async function loadForCrop(file) {
+    let src;
+    try { src = await loadBitmap(file); }
+    catch { const e = new Error('That image could not be read. Try a JPEG, PNG or WebP photo.'); e.status = 415; throw e; }
+    return { src, width: src.width || src.naturalWidth, height: src.height || src.naturalHeight, release() { if (src.close) src.close(); } };
+  }
+
+  // Cuts the source rectangle (sx, sy, sw, sh in source pixels) out of a loaded photo and
+  // encodes it as a JPEG: <=800 px on the long edge, <=120 KB, flattened on white, EXIF stripped.
+  async function cropToFile(loaded, rect, name) {
+    const outH = Math.min(MAX_DIM, Math.max(1, Math.round(rect.sh)));
+    const outW = Math.max(1, Math.round(outH * rect.sw / rect.sh));
+    const scale = Math.min(1, MAX_DIM / Math.max(outW, outH));
+    let best = null;
+    for (const f of [scale, scale * 0.8]) {
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(outW * f));
+      c.height = Math.max(1, Math.round(outH * f));
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(loaded.src, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, c.width, c.height);
+      for (const q of QUALITIES) {
+        const blob = await toBlob(c, q);
+        if (!blob) continue;
+        if (!best || blob.size < best.size) best = blob;
+        if (blob.size <= TARGET_BYTES) break;
+      }
+      if (best && best.size <= TARGET_BYTES) break;
+    }
+    if (!best) throw new Error('That image could not be processed.');
+    const base = (name || 'photo').replace(/\.[^.]+$/, '');
+    return new File([best], base + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+  }
+
+  window.FumbleImage = { compressPhoto, loadForCrop, cropToFile, MAX_DIM, TARGET_BYTES };
 })();

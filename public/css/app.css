@@ -350,3 +350,31 @@ details.settings summary { cursor: pointer; font-weight: 700; }
 .actions.has-undo .round.undo.off { opacity: .32; }
 .actions.has-undo.solo { min-height: 44px; }
 .actions.has-undo.solo .round.undo { position: static; transform: none; }
+
+/* ---------- View profile + zoom & crop ---------- */
+.profilerow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 6px; }
+.profilerow .hint { margin: 0; }
+.btn.viewprofile { display: inline-flex; align-items: center; gap: 6px; border-color: var(--teal); color: var(--teal); background: var(--teal-soft); font-weight: 700; }
+.ph .cropbtn { position: absolute; top: 4px; left: 4px; border: 0; border-radius: 999px; background: rgba(255,255,255,.92); color: var(--teal); font-size: 11px; font-weight: 700; padding: 4px 9px; box-shadow: var(--shadow-sm); }
+.ph .first { top: auto; bottom: 36px; left: 4px; }
+.previewoverlay, .cropoverlay { padding: 12px; z-index: 60; }
+.previewsheet, .cropsheet { background: var(--surface); border-radius: 24px; padding: 14px 14px 16px; width: 100%; max-width: 400px; box-shadow: var(--shadow-lg); max-height: calc(100dvh - 24px); overflow-y: auto; box-sizing: border-box; }
+.previewhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.previewhead h2 { font-size: 20px; margin: 0; }
+.previewclose { border: 0; background: var(--surface-2); color: var(--ink); width: 40px; height: 40px; border-radius: 50%; font-size: 26px; line-height: 1; display: grid; place-items: center; cursor: pointer; }
+.previewclose:hover, .previewclose:focus-visible { background: var(--line); }
+.previewhint { margin: 4px 0 0; }
+.deck.previewdeck { height: min(600px, calc(100dvh - 150px - var(--safe-t) - var(--safe-b))); min-height: 380px; margin-top: 10px; touch-action: manipulation; }
+.previewdeck .dots i { cursor: pointer; pointer-events: auto; position: relative; }
+.previewdeck .dots { z-index: 3; }
+.cropframe { position: relative; width: min(100%, 300px); margin: 10px auto 0; aspect-ratio: 4 / 5; overflow: hidden; border-radius: 18px; background: #0f172a; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; box-shadow: 0 0 0 2px var(--teal); }
+.cropframe.dragging { cursor: grabbing; }
+.cropframe canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+.cropgrid { position: absolute; inset: 0; pointer-events: none; background:
+  linear-gradient(to right, transparent calc(33.33% - .5px), rgba(255,255,255,.35) calc(33.33% - .5px), rgba(255,255,255,.35) calc(33.33% + .5px), transparent calc(33.33% + .5px), transparent calc(66.66% - .5px), rgba(255,255,255,.35) calc(66.66% - .5px), rgba(255,255,255,.35) calc(66.66% + .5px), transparent calc(66.66% + .5px)),
+  linear-gradient(to bottom, transparent calc(33.33% - .5px), rgba(255,255,255,.35) calc(33.33% - .5px), rgba(255,255,255,.35) calc(33.33% + .5px), transparent calc(33.33% + .5px), transparent calc(66.66% - .5px), rgba(255,255,255,.35) calc(66.66% - .5px), rgba(255,255,255,.35) calc(66.66% + .5px), transparent calc(66.66% + .5px)); }
+.cropzoom { display: flex; align-items: center; gap: 10px; margin: 14px auto 0; width: min(100%, 320px); font-size: 20px; color: var(--ink-2); }
+.cropzoom input[type=range] { flex: 1; accent-color: var(--teal); height: 32px; touch-action: none; }
+.cropzoom output { font-size: 13px; font-weight: 700; min-width: 34px; text-align: right; color: var(--teal); }
+.previewbadges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.previewbadges .badge { background: var(--teal-soft); color: var(--teal-d); border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 700; }

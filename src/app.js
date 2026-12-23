@@ -170,9 +170,11 @@ function createApp(db, opts = {}) {
   const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   // ---------- Serialisers ----------
+  // Version tag so a replaced (re-cropped) photo isn't served from the browser's day-long image cache.
+  const photoVersion = t => String(Date.parse(t) || 0).slice(-9);
   async function photosOf(userId) {
-    return (await db.all('SELECT id, position FROM photos WHERE user_id = ? ORDER BY position, created_at', [userId]))
-      .map(p => ({ id: p.id, url: '/api/photos/' + p.id, position: p.position }));
+    return (await db.all('SELECT id, position, created_at FROM photos WHERE user_id = ? ORDER BY position, created_at', [userId]))
+      .map(p => ({ id: p.id, url: '/api/photos/' + p.id + '?v=' + photoVersion(p.created_at), position: p.position }));
   }
   async function publicProfile(u) {
     return {
@@ -329,6 +331,26 @@ function createApp(db, opts = {}) {
     await db.batch(ids.map((id, i) => ['UPDATE photos SET position = ? WHERE id = ? AND user_id = ?', [i, id, req.user.id]]));
     res.json({ photos: await photosOf(req.user.id) });
   }));
+
+  // Replace / re-crop one of your own photos in place: same id, same slot (position).
+  // Registered after /order so "order" is never treated as a photo id.
+  app.put('/api/me/photos/:id', authenticate, limitBy(lim.photos, userOrIp), async (req, res, next) => {
+    upload.single('photo')(req, res, async err => {
+      try {
+        if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Photos must be under 3 MB each.' : 'Upload failed. Send one photo in the "photo" field.' });
+        const owned = await db.get('SELECT id FROM photos WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
+        if (!owned) return res.status(404).json({ error: 'Photo not found.' });
+        if (!req.file || !req.file.buffer) return res.status(400).json({ error: 'No photo received.' });
+        let img;
+        try { img = cleanImage(req.file.buffer); }
+        catch (e) { return res.status(400).json({ error: e.message || 'Please upload a JPEG, PNG or WebP image.' }); }
+        const r = await db.run('UPDATE photos SET mime = ?, bytes = ?, data = ?, created_at = ? WHERE id = ? AND user_id = ?',
+          [img.mime, img.data.length, img.data, now(), req.params.id, req.user.id]);
+        if (!r.changes) return res.status(404).json({ error: 'Photo not found.' });
+        res.json({ photos: await photosOf(req.user.id) });
+      } catch (e) { if (e.status) return res.status(e.status).json({ error: e.message }); next(e); }
+    });
+  });
 
   app.delete('/api/me/photos/:id', requireUser(async (req, res) => {
     const r = await db.run('DELETE FROM photos WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);

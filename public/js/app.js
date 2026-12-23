@@ -183,15 +183,15 @@
     canUndo = !!data.canUndo;
     drawDeck();
   }
-  function cardHtml(c, behind) {
+  function cardHtml(c, behind, preview) {
     const prompts = Object.entries(c.prompts || {}).slice(0, 3).map(([k, v]) => '<div class="prompt"><div class="q">' + esc(promptLabel(k)) + '</div><div class="a">' + esc(v) + '</div></div>').join('');
     const dots = c.photos.length > 1 ? '<div class="dots">' + c.photos.map((_, i) => '<i class="' + (i === 0 ? 'on' : '') + '"></i>').join('') + '</div>' : '';
     const dist = c.distanceKm != null ? ' · ' + (c.distanceKm < 1 ? 'under 1' : c.distanceKm) + ' km away' : '';
     const lf = (c.lookingFor || []).length ? '<div class="meta">Looking for: ' + esc(c.lookingFor.map(lookingLabel).join(', ')) + '</div>' : '';
     return '<article class="card ' + (behind ? 'behind' : 'top') + '" data-id="' + c.id + '" aria-label="' + esc(c.displayName) + '">' +
       '<div class="photo"><img src="' + esc(photo(c)) + '" alt="Photo of ' + esc(c.displayName) + '" data-idx="0">' + dots +
-      (c.photos.length > 1 && !behind ? '<button class="tap prev" aria-label="Previous photo"></button><button class="tap next" aria-label="Next photo"></button>' : '') +
-      (behind ? '' : '<button class="reportflag" type="button" data-report="' + c.id + '" aria-label="Report ' + esc(c.displayName) + '" title="Report"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg><span>Report</span></button>') +
+      (c.photos.length > 1 && (!behind || preview) ? '<button class="tap prev" aria-label="Previous photo"></button><button class="tap next" aria-label="Next photo"></button>' : '') +
+      (behind || preview ? '' : '<button class="reportflag" type="button" data-report="' + c.id + '" aria-label="Report ' + esc(c.displayName) + '" title="Report"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg><span>Report</span></button>') +
       '<div class="stamp-like" aria-hidden="true">Hello</div><div class="stamp-pass" aria-hidden="true">Pass</div></div>' +
       '<div class="info"><div class="name">' + esc(c.displayName) + (c.age ? ' <small>' + c.age + '</small>' : '') + '</div>' +
       '<div class="meta">' + esc(c.city || '') + dist + '</div>' + lf + (c.bio ? '<p class="bio">' + esc(c.bio) + '</p>' : '') + prompts + '</div></article>';
@@ -542,6 +542,161 @@
     pollTimer = setInterval(() => { if (view === 'chat') load(false); }, 2500);
   }
 
+  // ---------- view profile (preview your own card as others see it on Discover) ----------
+  async function openProfilePreview() {
+    // Refresh so the preview shows the saved profile, exactly as others see it.
+    try { const r = await api.me(); if (r && r.user) me = r.user; } catch {}
+    $$('.overlay.previewoverlay').forEach(o => o.remove());
+    const c = Object.assign({}, me, { photos: me.photos || [], distanceKm: null });
+    const o = document.createElement('div');
+    o.className = 'overlay previewoverlay'; o.id = 'profilepreview';
+    o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-labelledby', 'previewtitle');
+    o.innerHTML = '<div class="previewsheet">' +
+      '<div class="previewhead"><h2 id="previewtitle">Your profile</h2><button type="button" class="previewclose" id="previewclose" aria-label="Close preview">×</button></div>' +
+      '<p class="hint previewhint">This is how other people see you on Discover.</p>' +
+      '<div class="deck previewdeck">' + cardHtml(c, false, true) + '</div>' +
+      (c.photos.length ? '' : '<p class="hint" style="text-align:center">Add a photo so people can see you.</p>') +
+      '</div>';
+    document.body.appendChild(o);
+    const close = () => { o.remove(); document.removeEventListener('keydown', onKey); const b = $('#viewprofile'); if (b) b.focus(); };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    o.addEventListener('click', e => { if (e.target === o) close(); });
+    $('#previewclose', o).onclick = close;
+    const card = $('.card', o);
+    const show = i => {
+      const img = card.querySelector('.photo img');
+      i = (i + c.photos.length) % c.photos.length;
+      img.dataset.idx = i; img.src = c.photos[i].url;
+      $$('.dots i', card).forEach((d, k) => d.classList.toggle('on', k === i));
+    };
+    $$('.tap', card).forEach(t => t.onclick = () => { if (c.photos.length > 1) show(Number(card.querySelector('.photo img').dataset.idx) + (t.classList.contains('next') ? 1 : -1)); });
+    $$('.dots i', card).forEach((d, k) => { d.setAttribute('role', 'button'); d.setAttribute('aria-label', 'Photo ' + (k + 1)); d.onclick = () => show(k); });
+    // Preferences badges (gender + what they're looking for), shown under the card details.
+    const badges = [];
+    if (c.gender) { const g = (O.genders || []).find(x => x.id === c.gender); badges.push(g ? g.label : c.gender); }
+    (c.lookingFor || []).forEach(id => badges.push('Looking for: ' + lookingLabel(id)));
+    if (badges.length) {
+      const info = card.querySelector('.info');
+      const row = document.createElement('div'); row.className = 'badges previewbadges';
+      row.innerHTML = badges.map(b => '<span class="badge">' + esc(b) + '</span>').join('');
+      info.appendChild(row);
+    }
+    $('#previewclose', o).focus();
+  }
+
+  // ---------- zoom & crop (new uploads and re-framing existing photos) ----------
+  const CROP_RATIO = 4 / 5; // portrait, like profile cards on Discover
+  // Opens the crop editor for a File/Blob. Resolves with the cropped JPEG File, or null if cancelled.
+  function openCropModal(file, { title = 'Zoom & crop', saveLabel = 'Save photo' } = {}) {
+    return new Promise(async resolve => {
+      let loaded;
+      try { loaded = await window.FumbleImage.loadForCrop(file); }
+      catch (e) { toast(e.message); return resolve(null); }
+      $$('.overlay.cropoverlay').forEach(x => x.remove());
+      const o = document.createElement('div');
+      o.className = 'overlay cropoverlay'; o.id = 'cropmodal';
+      o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-labelledby', 'croptitle');
+      o.innerHTML = '<div class="cropsheet">' +
+        '<div class="previewhead"><h2 id="croptitle">' + esc(title) + '</h2><button type="button" class="previewclose" id="cropclose" aria-label="Cancel crop">×</button></div>' +
+        '<p class="hint">Drag to move, and use the slider to zoom.</p>' +
+        '<div class="cropframe" id="cropframe"><canvas id="cropcanvas" aria-label="Crop preview"></canvas><div class="cropgrid" aria-hidden="true"></div></div>' +
+        '<div class="cropzoom"><span aria-hidden="true">−</span><input type="range" id="cropzoom" min="1" max="3" step="0.01" value="1" aria-label="Zoom"><span aria-hidden="true">+</span><output id="cropzoomval" for="cropzoom">1×</output></div>' +
+        '<div class="sheetbtns"><button class="btn ghost" type="button" id="cropcancel">Cancel</button><button class="btn primary" type="button" id="cropsave">' + esc(saveLabel) + '</button></div>' +
+        '</div>';
+      document.body.appendChild(o);
+      const frame = $('#cropframe', o), canvas = $('#cropcanvas', o), slider = $('#cropzoom', o);
+      const iw = loaded.width, ih = loaded.height;
+      let fw = 0, fh = 0, zoom = 1, px = 0, py = 0; // px/py: pan offset of image centre from frame centre (CSS px)
+      const base = () => Math.max(fw / iw, fh / ih);
+      const clamp = () => {
+        const s = base() * zoom;
+        const mx = Math.max(0, (iw * s - fw) / 2), my = Math.max(0, (ih * s - fh) / 2);
+        px = Math.min(mx, Math.max(-mx, px)); py = Math.min(my, Math.max(-my, py));
+      };
+      const draw = () => {
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if (canvas.width !== Math.round(fw * dpr) || canvas.height !== Math.round(fh * dpr)) { canvas.width = Math.round(fw * dpr); canvas.height = Math.round(fh * dpr); }
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, fw, fh);
+        const s = base() * zoom;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(loaded.src, (fw - iw * s) / 2 + px, (fh - ih * s) / 2 + py, iw * s, ih * s);
+      };
+      const layout = () => {
+        const w = frame.clientWidth; if (!w) return;
+        fw = w; fh = Math.round(w / CROP_RATIO);
+        frame.style.height = fh + 'px';
+        clamp(); draw();
+      };
+      // Source rectangle currently inside the frame.
+      const rect = () => {
+        const s = base() * zoom;
+        const left = (fw - iw * s) / 2 + px, top = (fh - ih * s) / 2 + py;
+        const sw = fw / s, sh = fh / s;
+        return { sx: Math.max(0, -left / s), sy: Math.max(0, -top / s), sw: Math.min(iw, sw), sh: Math.min(ih, sh) };
+      };
+      // Drag to pan (mouse, touch and pen via pointer events).
+      const pointers = new Map();
+      let last = null, pinchD = 0;
+      frame.addEventListener('pointerdown', e => {
+        frame.setPointerCapture(e.pointerId);
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pointers.size === 1) last = { x: e.clientX, y: e.clientY };
+        if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinchD = Math.hypot(a.x - b.x, a.y - b.y); }
+        frame.classList.add('dragging');
+      });
+      frame.addEventListener('pointermove', e => {
+        if (!pointers.has(e.pointerId)) return;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pointers.size >= 2) {
+          const [a, b] = [...pointers.values()];
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          if (pinchD > 0) setZoom(zoom * d / pinchD);
+          pinchD = d;
+          return;
+        }
+        if (!last) return;
+        px += e.clientX - last.x; py += e.clientY - last.y;
+        last = { x: e.clientX, y: e.clientY };
+        clamp(); draw();
+      });
+      const up = e => {
+        pointers.delete(e.pointerId);
+        if (pointers.size === 1) { const [p] = [...pointers.values()]; last = { x: p.x, y: p.y }; }
+        if (!pointers.size) { last = null; frame.classList.remove('dragging'); }
+        pinchD = 0;
+      };
+      frame.addEventListener('pointerup', up);
+      frame.addEventListener('pointercancel', up);
+      function setZoom(z) {
+        const next = Math.min(3, Math.max(1, z));
+        // Keep the centre of the frame fixed while zooming.
+        const k = next / zoom; px *= k; py *= k;
+        zoom = next;
+        slider.value = String(zoom);
+        $('#cropzoomval', o).textContent = (Math.round(zoom * 10) / 10) + '×';
+        clamp(); draw();
+      }
+      slider.oninput = () => setZoom(Number(slider.value));
+      frame.addEventListener('wheel', e => { e.preventDefault(); setZoom(zoom * (e.deltaY < 0 ? 1.06 : 0.94)); }, { passive: false });
+      const finish = val => { o.remove(); document.removeEventListener('keydown', onKey); window.removeEventListener('resize', layout); loaded.release(); resolve(val); };
+      const onKey = e => { if (e.key === 'Escape') finish(null); };
+      document.addEventListener('keydown', onKey);
+      $('#cropclose', o).onclick = () => finish(null);
+      $('#cropcancel', o).onclick = () => finish(null);
+      $('#cropsave', o).onclick = async () => {
+        const btn = $('#cropsave', o); btn.disabled = true; btn.textContent = 'Saving…';
+        try { finish(await window.FumbleImage.cropToFile(loaded, rect(), file.name)); }
+        catch (e) { btn.disabled = false; btn.textContent = saveLabel; toast(e.message || 'That photo could not be cropped.'); }
+      };
+      window.addEventListener('resize', layout);
+      layout();
+      $('#cropsave', o).focus();
+    });
+  }
+
   // ---------- profile ----------
   function chipsHtml(name, options, selected, multi) {
     return '<div class="chips" data-chips="' + name + '" data-multi="' + (multi ? 1 : 0) + '">' + options.map(o =>
@@ -561,8 +716,9 @@
     shell(topBar(onboarding ? '' : '<button class="iconbtn" id="logout">Log out</button>') +
       '<h2 class="section-title">' + (onboarding ? 'Make yourself at home' : 'Your profile') + '</h2>' +
       (onboarding ? '<p class="hint">Add a photo and a few details, then set your preferences.</p>' : '') +
-      '<h3 style="margin-top:14px">Photos</h3><p class="hint">Up to 5. The first one is your main photo. Use ‹ › to reorder.</p><div class="photos" id="photos"></div>' +
-      '<input type="file" id="photofile" accept="image/*" multiple hidden>' +
+      '<div class="profilerow"><button type="button" class="btn small viewprofile" id="viewprofile"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg> View profile</button><span class="hint">See your card as others see it.</span></div>' +
+      '<h3 style="margin-top:14px">Photos</h3><p class="hint">Up to 5. The first one is your main photo. Use ‹ › to reorder, or Crop to re-frame.</p><div class="photos" id="photos"></div>' +
+      '<input type="file" id="photofile" accept="image/*" hidden>' +
       '<form id="profileform" novalidate>' +
       '<label for="pname">Display name</label><input id="pname" type="text" maxlength="40" value="' + esc(me.displayName) + '">' +
       '<label for="pdob">Date of birth</label><input id="pdob" type="date" value="' + esc(me.birthdate || '') + '">' +
@@ -579,19 +735,20 @@
     drawPhotos();
     if ($('#logout')) $('#logout').onclick = async () => { await api.logout(); me = null; state.onboarding = false; renderWelcome(); };
     if ($('#goprefs')) $('#goprefs').onclick = () => go('prefs');
+    if ($('#viewprofile')) $('#viewprofile').onclick = () => openProfilePreview();
     bindSettings();
     $('#photofile').onchange = async e => {
-      let files = [...e.target.files];
-      if (!files.length) return;
-      const room = 5 - (me.photos || []).length;
-      if (room <= 0) { toast('You can have up to 5 photos.'); e.target.value = ''; return; }
-      if (files.length > room) { files.splice(room); toast('Only ' + room + ' more photo' + (room === 1 ? '' : 's') + ' fit (5 max).'); }
-      showPendingPreviews(files);
-      try { files = await Promise.all(files.map(f => window.FumbleImage.compressPhoto(f))); }
-      catch (err) { toast(err.message); drawPhotos(); e.target.value = ''; return; }
-      try { const r = await api.uploadPhotos(files); me.photos = r.photos; toast(files.length > 1 ? 'Photos added.' : 'Photo added.'); }
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      if ((me.photos || []).length >= 5) { toast('You can have up to 5 photos.'); return; }
+      if (file.type && !/^image\//.test(file.type)) { toast('Please choose a photo (JPEG, PNG or WebP).'); return; }
+      const cropped = await openCropModal(file, { title: 'Zoom & crop', saveLabel: 'Save photo' });
+      if (!cropped) return;
+      showPendingPreviews([cropped]);
+      try { const r = await api.uploadPhotos([cropped]); me.photos = r.photos; toast('Photo added.'); }
       catch (err) { toast(err.message); }
-      drawPhotos(); e.target.value = '';
+      drawPhotos();
     };
     $('#profileform').onsubmit = async e => {
       e.preventDefault();
@@ -613,9 +770,27 @@
     const ps = me.photos || [];
     box.innerHTML = ps.map((p, i) => '<div class="ph" data-id="' + esc(p.id) + '"><img src="' + esc(p.url) + '" alt="Your photo ' + (i + 1) + '">' + (i === 0 ? '<span class="first">Main</span>' : '') +
       '<button class="del" data-del="' + esc(p.id) + '" aria-label="Delete photo ' + (i + 1) + '">✕</button>' +
+      '<button type="button" class="cropbtn" data-crop="' + esc(p.id) + '" aria-label="Crop photo ' + (i + 1) + '">Crop</button>' +
       '<div class="ctrls"><button data-move="-1" aria-label="Move photo ' + (i + 1) + ' earlier" ' + (i === 0 ? 'disabled' : '') + '>‹</button><button data-move="1" aria-label="Move photo ' + (i + 1) + ' later" ' + (i === ps.length - 1 ? 'disabled' : '') + '>›</button></div></div>').join('') +
       (ps.length < 5 ? '<button class="ph add" id="addphoto" aria-label="Add photos">+</button>' : '');
     if ($('#addphoto')) $('#addphoto').onclick = () => $('#photofile').click();
+    $$('[data-crop]', box).forEach(b => b.onclick = async () => {
+      const p = (me.photos || []).find(x => String(x.id) === String(b.dataset.crop));
+      if (!p) return;
+      b.disabled = true;
+      let blob;
+      try {
+        const res = await fetch(p.url, { credentials: 'include' });
+        if (!res.ok) throw new Error('Could not load that photo.');
+        blob = await res.blob();
+      } catch (e) { toast(e.message || 'Could not load that photo.'); b.disabled = false; return; }
+      b.disabled = false;
+      const cropped = await openCropModal(blob, { title: 'Re-frame photo', saveLabel: 'Apply crop' });
+      if (!cropped) return;
+      try { me.photos = (await api.replacePhoto(p.id, cropped)).photos; toast('Photo updated.'); }
+      catch (e) { toast(e.message); }
+      drawPhotos();
+    });
     $$('[data-del]', box).forEach(b => b.onclick = async () => { try { me.photos = (await api.deletePhoto(b.dataset.del)).photos; toast('Photo deleted.'); } catch (e) { toast(e.message); } drawPhotos(); });
     $$('[data-move]', box).forEach(b => b.onclick = async () => {
       const id = b.closest('.ph').dataset.id; const ids = me.photos.map(p => p.id);

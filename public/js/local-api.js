@@ -277,6 +277,24 @@
       u.photos = ids.map(id => u.photos.find(p => p.id === id)); save();
       return { photos: await photosOf(u) };
     },
+    // Replace / re-crop one of your own photos in place: same id, same slot.
+    async replacePhoto(id, file) {
+      const u = me();
+      const p = u.photos.find(p => p.id === id);
+      if (!p) throw err(404, 'Photo not found.');
+      if (!file) throw err(400, 'No photo received.');
+      if (file.type && !/^image\/(jpeg|png|webp)$/.test(file.type)) throw err(400, 'Please upload a JPEG, PNG or WebP image.');
+      const blob = file.type === 'image/jpeg' && file.size <= 200 * 1024 ? file : await resizeImage(file);
+      const key = uid();
+      await idbOp('readwrite', st => st.put(blob, key));
+      if (p.blobKey && p.blobKey !== key) {
+        try { await idbOp('readwrite', st => st.delete(p.blobKey)); } catch {}
+        if (urlCache.has(p.blobKey)) { try { URL.revokeObjectURL(urlCache.get(p.blobKey)); } catch {} urlCache.delete(p.blobKey); }
+      }
+      p.blobKey = key; delete p.url;
+      save();
+      return { photos: await photosOf(u) };
+    },
 
     async discover() {
       const u = me();
