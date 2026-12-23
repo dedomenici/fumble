@@ -96,6 +96,7 @@ async function clearDemo(db) {
       ['DELETE FROM swipes WHERE from_id = ? OR to_id = ?', [id, id]],
       ['DELETE FROM photos WHERE user_id = ?', [id]],
       ['DELETE FROM sessions WHERE user_id = ?', [id]],
+      ['DELETE FROM blocks WHERE blocker_id = ? OR blocked_id = ?', [id, id]],
       ['DELETE FROM mod_messages WHERE user_id = ?', [id]],
       ['UPDATE mod_messages SET sender_id = NULL WHERE sender_id = ?', [id]],
       ['DELETE FROM invites WHERE created_by_user_id = ? AND used_at IS NULL', [id]],

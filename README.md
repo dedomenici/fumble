@@ -22,6 +22,8 @@ Sign-up is open by default; set `REQUIRE_INVITE=true` to make it invite-only. Th
 - **Profile:** display name, date of birth, gender, city, bio, and five grounded prompts ("What I'm done with on dating apps", "A good Sunday, for me, looks like", …).
 - **Preferences:** interested in, age range, looking for, distance.
 - **Discover:** swipe cards with touch or mouse drag, plus accessible Pass / Like buttons and arrow keys. Filtered by both people's preferences. Mutual likes make a match, with an "It's a fumble!" moment.
+- **Undo, report, block:** an Undo button brings back your last swipe (within 24 hours; refused if the match already has messages). A Report flag on each card, and a ⋮ menu in chat with Report and Block, send reports to the moderator. Blocking removes the match and hides both people from each other everywhere.
+- **Moderation:** the admin Mod tab has a Reports queue (open first) with Inspect profile, Message user, Delete user and Mark resolved.
 - **Chat:** matches list and saved 1-to-1 threads, refreshed live by polling every 2.5 s.
 - Demo profiles use illustrated placeholder portraits, not photos of real people.
 

@@ -98,7 +98,29 @@ const LATER_TABLES = `
    CREATE TABLE IF NOT EXISTS app_meta (
      key TEXT PRIMARY KEY,
      value TEXT NOT NULL
-   );`;
+   );
+   CREATE TABLE IF NOT EXISTS reports (
+     id INTEGER PRIMARY KEY,
+     reporter_id INTEGER NOT NULL,
+     reported_user_id INTEGER NOT NULL,
+     context TEXT NOT NULL DEFAULT 'profile',
+     match_id INTEGER,
+     reason TEXT NOT NULL,
+     details TEXT NOT NULL DEFAULT '',
+     status TEXT NOT NULL DEFAULT 'open',
+     created_at TEXT NOT NULL,
+     resolved_at TEXT,
+     resolved_by INTEGER
+   );
+   CREATE INDEX IF NOT EXISTS reports_status ON reports(status, id);
+   CREATE TABLE IF NOT EXISTS blocks (
+     id INTEGER PRIMARY KEY,
+     blocker_id INTEGER NOT NULL,
+     blocked_id INTEGER NOT NULL,
+     created_at TEXT NOT NULL,
+     UNIQUE (blocker_id, blocked_id)
+   );
+   CREATE INDEX IF NOT EXISTS blocks_blocked ON blocks(blocked_id);`;
 
 async function addColumnIfMissing(db, table, column, decl) {
   const cols = await db.all('PRAGMA table_info(' + table + ')');

@@ -8,6 +8,7 @@
   let view = 'discover';
   let chatId = null;
   let deck = [];
+  let canUndo = false;
   let pollTimer = null;
   const state = { authTab: 'signup', inviteCode: '', requireInvite: false, modThread: null };
   try { const q = new URLSearchParams(location.search).get('invite'); if (q && q.trim()) { state.inviteCode = q.trim().slice(0, 64); state.inviteFromLink = true; state.authTab = 'signup'; } } catch {}
@@ -156,6 +157,7 @@
       return;
     }
     deck = data.candidates;
+    canUndo = !!data.canUndo;
     drawDeck();
   }
   function cardHtml(c, behind) {
@@ -166,6 +168,7 @@
     return '<article class="card ' + (behind ? 'behind' : 'top') + '" data-id="' + c.id + '" aria-label="' + esc(c.displayName) + '">' +
       '<div class="photo"><img src="' + esc(photo(c)) + '" alt="Photo of ' + esc(c.displayName) + '" data-idx="0">' + dots +
       (c.photos.length > 1 && !behind ? '<button class="tap prev" aria-label="Previous photo"></button><button class="tap next" aria-label="Next photo"></button>' : '') +
+      (behind ? '' : '<button class="reportflag" type="button" data-report="' + c.id + '" aria-label="Report ' + esc(c.displayName) + '" title="Report"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg><span>Report</span></button>') +
       '<div class="stamp-like" aria-hidden="true">Hello</div><div class="stamp-pass" aria-hidden="true">Pass</div></div>' +
       '<div class="info"><div class="name">' + esc(c.displayName) + (c.age ? ' <small>' + c.age + '</small>' : '') + '</div>' +
       '<div class="meta">' + esc(c.city || '') + dist + '</div>' + lf + (c.bio ? '<p class="bio">' + esc(c.bio) + '</p>' : '') + prompts + '</div></article>';
@@ -173,19 +176,28 @@
   function drawDeck() {
     const wrap = $('#deckwrap');
     if (!wrap) return;
+    const undoBtn = '<button class="round undo' + (canUndo ? '' : ' off') + '" id="btnundo" aria-label="Undo last swipe" title="Undo last swipe" aria-disabled="' + (!canUndo) + '"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>';
     if (!deck.length) {
       wrap.innerHTML = '<div class="empty"><h2>That’s everyone for now</h2><p>You’ve seen all the people who fit your preferences. Widen them, or take another look at the people you passed.</p>' +
-        '<button class="btn" id="resetpasses">Revisit people I passed</button> <button class="btn ghost" id="editprefs">Edit preferences</button></div>';
+        '<button class="btn" id="resetpasses">Revisit people I passed</button> <button class="btn ghost" id="editprefs">Edit preferences</button></div>' +
+        (canUndo ? '<div class="actions">' + undoBtn + '</div>' : '');
       $('#resetpasses').onclick = async () => { const r = await api.resetPasses(); toast(r.restored ? 'Brought back ' + r.restored + ' people.' : 'No passes to revisit.'); renderDiscover(); };
       $('#editprefs').onclick = () => go('prefs');
+      if ($('#btnundo')) $('#btnundo').onclick = undoSwipe;
       return;
     }
     wrap.innerHTML = '<div class="deck" id="deck">' + (deck[1] ? cardHtml(deck[1], true) : '') + cardHtml(deck[0], false) + '</div>' +
-      '<div class="actions"><button class="round pass" id="btnpass" aria-label="Pass on ' + esc(deck[0].displayName) + '">✕</button>' +
+      '<div class="actions">' + undoBtn + '<button class="round pass" id="btnpass" aria-label="Pass on ' + esc(deck[0].displayName) + '">✕</button>' +
       '<button class="round like" id="btnlike" aria-label="Like ' + esc(deck[0].displayName) + '">♥</button></div>' +
       '<p class="hint" style="text-align:center">Swipe left to pass, right to say hello. Or use the buttons.</p>';
     $('#btnpass').onclick = () => decide('pass');
     $('#btnlike').onclick = () => decide('like');
+    $('#btnundo').onclick = undoSwipe;
+    const flag = $('.reportflag', wrap);
+    if (flag) {
+      flag.addEventListener('pointerdown', e => e.stopPropagation());
+      flag.onclick = e => { e.stopPropagation(); openReportModal({ userId: deck[0].id, name: deck[0].displayName, context: 'profile' }); };
+    }
     attachSwipe($('#deck .card.top'));
   }
   function attachSwipe(card) {
@@ -246,6 +258,7 @@
       const r = await api.swipe(c.id, direction);
       await new Promise(res => setTimeout(res, 220));
       deck.shift();
+      canUndo = true;
       drawDeck();
       if (r.matched) showMatch(r.match);
     } catch (e) { toast(e.message); if (card) { card.style.transform = ''; card.style.opacity = ''; } }
@@ -266,6 +279,69 @@
     $('#matchsay', o).onclick = () => { o.remove(); go('chat', match.id); };
     $('#matchkeep', o).onclick = () => o.remove();
     $('#matchsay', o).focus();
+  }
+
+  let undoing = false;
+  async function undoSwipe() {
+    if (undoing || deciding) return;
+    if (!canUndo) { toast('Nothing to undo yet.'); return; }
+    undoing = true;
+    try {
+      const r = await api.undoSwipe();
+      canUndo = !!r.canUndo;
+      if (r.profile) {
+        deck = [r.profile].concat(deck.filter(c => c.id !== r.profile.id));
+        drawDeck();
+        const card = $('#deck .card.top');
+        if (card) { card.classList.add('restored'); }
+        toast((r.profile.displayName || 'Profile') + ' is back.' + (r.matchRemoved ? ' The match was undone too.' : ''));
+      } else {
+        toast('Swipe undone.');
+        await renderDiscover();
+      }
+    } catch (e) {
+      if (e.status === 404 || e.status === 409) canUndo = false;
+      toast(e.message || 'Nothing to undo yet.');
+      if (view === 'discover') drawDeck();
+    }
+    undoing = false;
+  }
+
+  // ---------- report modal (shared by Discover and chat) ----------
+  const REPORT_REASONS = ['Fake profile / spam', 'Harassment / abusive', 'Inappropriate photos', 'Underage', 'Other'];
+  function openReportModal({ userId, name, context = 'profile', matchId = null, onDone }) {
+    $$('.overlay.reportoverlay').forEach(o => o.remove());
+    const o = document.createElement('div');
+    o.className = 'overlay reportoverlay'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-labelledby', 'reporttitle');
+    o.innerHTML = '<form class="sheet" id="reportform">' +
+      '<h2 id="reporttitle">Report ' + esc(name || 'this person') + '</h2>' +
+      '<p class="hint">Tell the moderator what’s wrong. Reports are private: ' + esc(name || 'they') + ' won’t be told who reported them.</p>' +
+      '<fieldset class="reasons"><legend>Reason</legend>' + REPORT_REASONS.map((r, i) => '<label class="reason"><input type="radio" name="reason" value="' + esc(r) + '"' + (i === 0 ? '' : '') + '> <span>' + esc(r) + '</span></label>').join('') + '</fieldset>' +
+      '<label for="reportdetails">Anything else? (optional)</label><textarea id="reportdetails" maxlength="500" rows="3" placeholder="Add a note for the moderator"></textarea>' +
+      '<div class="sheetbtns"><button class="btn ghost" type="button" id="reportcancel">Cancel</button><button class="btn primary" type="submit" id="reportsend">Send report</button></div>' +
+      '<p class="error" id="reporterr" hidden></p></form>';
+    document.body.appendChild(o);
+    const close = () => { o.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    o.addEventListener('click', e => { if (e.target === o) close(); });
+    $('#reportcancel', o).onclick = close;
+    $('#reportform', o).onsubmit = async e => {
+      e.preventDefault();
+      const picked = $('input[name=reason]:checked', o);
+      const errBox = $('#reporterr', o);
+      if (!picked) { errBox.textContent = 'Please choose a reason.'; errBox.hidden = false; return; }
+      const btn = $('#reportsend', o); btn.disabled = true;
+      try {
+        const body = { reported_user_id: userId, context, reason: picked.value, details: $('#reportdetails', o).value.trim() };
+        if (matchId) body.match_id = matchId;
+        await api.report(body);
+        close();
+        toast('Report sent to the moderator');
+        if (onDone) onDone();
+      } catch (err) { btn.disabled = false; errBox.textContent = err.message; errBox.hidden = false; }
+    };
+    const first = $('input[name=reason]', o); if (first) first.focus();
   }
 
   // ---------- matches ----------
@@ -290,10 +366,29 @@
 
   // ---------- chat ----------
   async function renderChat(id) {
-    shell(topBar() + '<div class="chat-head"><button class="iconbtn" id="backmatches" aria-label="Back to matches">‹</button><img id="chatavatar" src="icons/icon.svg" alt=""><div class="nm" id="chatname"></div></div><div class="msgs" id="msgs"></div>' +
+    shell(topBar() + '<div class="chat-head"><button class="iconbtn" id="backmatches" aria-label="Back to matches">‹</button><img id="chatavatar" src="icons/icon.svg" alt=""><div class="nm" id="chatname"></div>' +
+      '<div class="chatmenu-wrap"><button class="iconbtn menubtn" id="chatmenu" type="button" aria-label="Chat options" aria-haspopup="menu" aria-expanded="false">⋮</button>' +
+      '<div class="chatmenu" id="chatmenuopts" role="menu" hidden><button type="button" role="menuitem" id="chatreport">⚑ Report</button><button type="button" role="menuitem" class="danger" id="chatblock">⊘ Block</button></div></div></div><div class="msgs" id="msgs"></div>' +
       '<form class="composer" id="composer"><label class="sr-only" for="msginput">Message</label><input id="msginput" type="text" maxlength="2000" placeholder="Write something human…" autocomplete="off"><button class="btn primary" type="submit">Send</button></form>');
     $('.main').style.paddingBottom = '90px';
     $('#backmatches').onclick = () => go('matches');
+    let chatUser = null;
+    const menuBtn = $('#chatmenu'), menu = $('#chatmenuopts');
+    const closeMenu = () => { menu.hidden = true; menuBtn.setAttribute('aria-expanded', 'false'); };
+    menuBtn.onclick = e => { e.stopPropagation(); const open = menu.hidden; menu.hidden = !open; menuBtn.setAttribute('aria-expanded', String(open)); if (open) $('#chatreport').focus(); };
+    const onDocClick = e => { if (!menu.isConnected) { document.removeEventListener('click', onDocClick); return; } if (!e.target.closest('.chatmenu-wrap')) closeMenu(); };
+    document.addEventListener('click', onDocClick);
+    $('#chatreport').onclick = () => {
+      closeMenu();
+      if (!chatUser) return;
+      openReportModal({ userId: chatUser.id, name: chatUser.displayName, context: 'chat', matchId: Number(id) });
+    };
+    $('#chatblock').onclick = async () => {
+      closeMenu();
+      if (!chatUser) return;
+      if (!confirm('Block ' + chatUser.displayName + '? This removes your match and chat, and you won’t see each other on Discover again.')) return;
+      try { await api.block(chatUser.id); toast('Blocked ' + chatUser.displayName + '.'); go('matches'); } catch (e) { toast(e.message); }
+    };
     let lastId = 0;
     const seen = new Set();
     const append = msgs => {
@@ -312,7 +407,7 @@
     const load = async first => {
       try {
         const r = await api.messages(id, first ? 0 : lastId);
-        if (first) { $('#chatname').textContent = r.match.user.displayName; $('#chatavatar').src = photo(r.match.user); }
+        if (first) { chatUser = r.match.user; $('#chatname').textContent = r.match.user.displayName; $('#chatavatar').src = photo(r.match.user); }
         append(r.messages);
         if (!$('#msgs').children.length && first) $('#msgs').innerHTML = '<p class="hint" style="text-align:center">You’re matched! Someone has to go first…</p>';
       } catch (e) { if (e.status === 404) { toast('Match not found.'); go('matches'); } }
@@ -595,6 +690,7 @@
     shell(topBar() + '<h2 class="section-title">Moderation</h2>' +
       '<div class="panel" id="debugpanel"><b>Debug &amp; Demo Mode</b><div id="debugbody"><p class="hint">Loading…</p></div></div>' +
       '<div class="panel"><b>Invite codes</b><p class="hint">Make a fresh invite code to share with someone.</p><button class="btn" id="adminnewinvite">Generate invite code</button><div id="admininvitecode"></div></div>' +
+      '<div class="panel" id="reportspanel"><b>Reports <span class="pill badge-count" id="reportcount" hidden></span></b><div id="reportsbody"><p class="hint">Loading…</p></div></div>' +
       '<label for="modsearch">Search users</label><input id="modsearch" type="search" placeholder="Name, email or city" value="' + esc(state.modQuery || '') + '">' +
       '<div id="modlist"><p class="hint">Loading…</p></div>', { nav: true });
     $('#adminnewinvite').onclick = async () => {
@@ -615,9 +711,54 @@
       $$('[data-uid]', list).forEach(b => b.onclick = () => { state.modUser = Number(b.dataset.uid); renderModUser(state.modUser); });
     };
     await loadDebugPanel();
+    await loadReports();
     let t;
     $('#modsearch').oninput = e => { state.modQuery = e.target.value; clearTimeout(t); t = setTimeout(drawList, 200); };
     await drawList();
+  }
+
+  function reportCardHtml(r) {
+    const when = fmtDate(r.createdAt) + ' ' + timeLabel(r.createdAt);
+    const person = p => esc(p.name || '(no name)') + (p.email ? ' <span class="hint">' + esc(p.email) + '</span>' : '');
+    const actions = [];
+    if (!r.reported.deleted) actions.push('<button class="btn small" data-inspect="' + r.reported.id + '">Inspect profile</button>');
+    if (!r.reported.deleted) actions.push('<button class="btn small" data-msguser="' + r.reported.id + '">Message user</button>');
+    if (!r.reported.deleted && r.reported.id !== me.id) actions.push('<button class="btn small danger" data-delreported="' + r.reported.id + '" data-name="' + esc(r.reported.name || r.reported.email || 'this user') + '">Delete user</button>');
+    if (r.status === 'open') actions.push('<button class="btn small primary" data-resolve="' + r.id + '">Mark resolved</button>');
+    return '<div class="reportcard ' + esc(r.status) + '" data-reportid="' + r.id + '">' +
+      '<div class="reporthead"><span class="pill ' + (r.status === 'open' ? 'open' : 'used') + '">' + esc(r.status) + '</span> <span class="pill">' + (r.context === 'chat' ? 'From chat' : 'Profile') + '</span> <b>' + esc(r.reason) + '</b></div>' +
+      '<div class="t-last">Reported: <b>' + person(r.reported) + '</b></div>' +
+      '<div class="t-last hint">By ' + person(r.reporter) + ' · ' + esc(when) + '</div>' +
+      (r.details ? '<p class="reportdetails">“' + esc(r.details) + '”</p>' : '') +
+      (r.status === 'resolved' && r.resolvedAt ? '<div class="hint">Resolved ' + esc(fmtDate(r.resolvedAt)) + '</div>' : '') +
+      '<div class="reportbtns">' + actions.join('') + '</div></div>';
+  }
+  async function loadReports() {
+    const box = $('#reportsbody'); if (!box) return;
+    let data;
+    try { data = await api.adminReports(); } catch (e) { box.innerHTML = '<p class="hint">' + esc(e.message) + '</p>'; return; }
+    if (!$('#reportsbody')) return;
+    const badge = $('#reportcount');
+    if (badge) { badge.hidden = !data.open; badge.textContent = data.open + ' open'; }
+    const showResolved = !!state.showResolvedReports;
+    const list = data.reports.filter(r => showResolved || r.status === 'open');
+    const resolvedCount = data.reports.length - data.open;
+    box.innerHTML = (list.length ? list.map(reportCardHtml).join('') : '<p class="hint">' + (data.reports.length ? 'No open reports. Nice.' : 'No reports yet.') + '</p>') +
+      (resolvedCount ? '<button class="linkbtn" id="togglresolved" type="button">' + (showResolved ? 'Hide' : 'Show') + ' ' + resolvedCount + ' resolved report' + (resolvedCount === 1 ? '' : 's') + '</button>' : '');
+    const openUser = (uid, focusMsg) => { state.modUser = Number(uid); state.modFocusMsg = !!focusMsg; renderModUser(state.modUser); };
+    $$('[data-inspect]', box).forEach(b => b.onclick = () => openUser(b.dataset.inspect, false));
+    $$('[data-msguser]', box).forEach(b => b.onclick = () => openUser(b.dataset.msguser, true));
+    $$('[data-resolve]', box).forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { await api.adminResolveReport(b.dataset.resolve); toast('Report marked resolved.'); } catch (e) { toast(e.message); }
+      loadReports();
+    });
+    $$('[data-delreported]', box).forEach(b => b.onclick = async () => {
+      if (!confirm('Delete ' + b.dataset.name + '? This removes their profile, photos, matches and messages. This cannot be undone.')) return;
+      try { await api.adminDeleteUser(b.dataset.delreported); toast('User deleted.'); } catch (e) { toast(e.message); }
+      renderMod();
+    });
+    if ($('#togglresolved')) $('#togglresolved').onclick = () => { state.showResolvedReports = !state.showResolvedReports; loadReports(); };
   }
 
   async function renderModUser(id) {
@@ -653,6 +794,7 @@
     const loadMod = async () => { try { const r = await api.adminMessages(id); if (view === 'mod' && state.modUser === id) drawMod(r.messages); } catch {} };
     await loadMod();
     pollTimer = setInterval(() => { if (view === 'mod' && state.modUser === id) loadMod(); }, 4000);
+    if (state.modFocusMsg) { state.modFocusMsg = false; const mi = $('#modinput'); if (mi) { mi.scrollIntoView({ block: 'center' }); mi.focus(); } }
     $('#modsend').onsubmit = async e => {
       e.preventDefault();
       const input = $('#modinput'); const body = input.value.trim();

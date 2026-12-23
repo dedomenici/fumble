@@ -52,6 +52,8 @@
     if (!db) return;
     db.invites = db.invites || []; db.modMessages = db.modMessages || [];
     db.nextInvite = db.nextInvite || 1; db.nextMod = db.nextMod || 1;
+    db.reports = db.reports || []; db.blocks = db.blocks || [];
+    db.nextReport = db.nextReport || 1; db.nextBlock = db.nextBlock || 1;
     for (const u of db.users) { if (u.invite_quota == null) u.invite_quota = 5; if (u.is_admin == null) u.is_admin = 0; if (u.invited_by_user_id == null) u.invited_by_user_id = null; }
   }
 
@@ -134,6 +136,7 @@
     db.messages = db.messages.filter(m => !matchIds.has(m.match_id));
     db.matches = db.matches.filter(m => !matchIds.has(m.id));
     db.swipes = db.swipes.filter(s => !ids.has(s.from) && !ids.has(s.to));
+    db.blocks = db.blocks.filter(b => !ids.has(b.blocker_id) && !ids.has(b.blocked_id));
     db.modMessages = db.modMessages.filter(m => !ids.has(m.user_id));
     db.invites = db.invites.filter(i => !(ids.has(i.created_by_user_id) && !i.used_at));
     db.users.forEach(u => { if (ids.has(u.invited_by_user_id)) u.invited_by_user_id = null; });
@@ -178,6 +181,20 @@
       c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
       return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.72));
     } catch { return file; }
+  }
+
+  const REPORT_REASONS = ['Fake profile / spam', 'Harassment / abusive', 'Inappropriate photos', 'Underage', 'Other'];
+  const blockedBetween = (a, b) => (db.blocks || []).some(x => (x.blocker_id === a && x.blocked_id === b) || (x.blocker_id === b && x.blocked_id === a));
+  const blockedIds = a => { const s = new Set(); for (const x of db.blocks || []) { if (x.blocker_id === a) s.add(x.blocked_id); if (x.blocked_id === a) s.add(x.blocker_id); } return s; };
+  function undoCheck(uid) {
+    const mine = db.swipes.map((s, i) => ({ s, i })).filter(x => x.s.from === uid);
+    if (!mine.length) return { ok: false, status: 404, code: 'nothing_to_undo', error: 'Nothing to undo yet.' };
+    mine.sort((a, b) => String(b.s.at).localeCompare(String(a.s.at)) || b.i - a.i);
+    const sw = mine[0].s;
+    if (Date.now() - Date.parse(sw.at) > 24 * 3600e3) return { ok: false, status: 404, code: 'nothing_to_undo', error: 'Your last swipe is more than 24 hours old, so it can’t be undone.' };
+    const m = db.matches.find(m => (m.a === uid && m.b === sw.to) || (m.b === uid && m.a === sw.to));
+    if (m && db.messages.some(x => x.match_id === m.id)) return { ok: false, status: 409, code: 'conversation_started', error: 'You can’t undo this one: you’ve already started chatting with this person.' };
+    return { ok: true, swipe: sw, match: m || null };
   }
 
   const api = {
@@ -264,10 +281,11 @@
     async discover() {
       const u = me();
       const swiped = new Set(db.swipes.filter(s => s.from === u.id).map(s => s.to));
+      const blocked = blockedIds(u.id);
       const likedMe = new Set(db.swipes.filter(s => s.to === u.id && s.direction === 'like').map(s => s.from));
       const out = [];
       for (const c of db.users) {
-        if (c.id === u.id || swiped.has(c.id) || !c.photos.length) continue;
+        if (c.id === u.id || swiped.has(c.id) || blocked.has(c.id) || !c.photos.length) continue;
         if (!S.compatible(prefsRow(u), prefsRow(c))) continue;
         const p = await publicProfile(c);
         const d = S.distanceKm(u, c);
@@ -277,7 +295,7 @@
       }
       out.sort((a, b) => a._liked - b._liked);
       out.forEach(p => delete p._liked);
-      return { candidates: out, profileComplete: S.profileComplete(u, u.photos.length) };
+      return { candidates: out, profileComplete: S.profileComplete(u, u.photos.length), canUndo: undoCheck(u.id).ok };
     },
     async swipe(userId, direction) {
       const u = me();
@@ -285,6 +303,7 @@
       if (!['like', 'pass'].includes(direction) || !toId) throw err(400, 'Send userId and direction.');
       const target = userById(toId);
       if (!target) throw err(404, 'That person is no longer here.');
+      if (blockedBetween(u.id, toId)) throw err(403, 'You can’t interact with this person.');
       db.swipes = db.swipes.filter(s => !(s.from === u.id && s.to === toId));
       db.swipes.push({ from: u.id, to: toId, direction, at: now() });
       let matched = false, match = null;
@@ -293,6 +312,78 @@
       }
       save();
       return { ok: true, matched, match };
+    },
+    async undoSwipe() {
+      const u = me();
+      const chk = undoCheck(u.id);
+      if (!chk.ok) throw Object.assign(err(chk.status, chk.error), { code: chk.code });
+      const sw = chk.swipe;
+      db.swipes.splice(db.swipes.indexOf(sw), 1);
+      if (chk.match) {
+        db.messages = db.messages.filter(x => x.match_id !== chk.match.id);
+        db.pending = (db.pending || []).filter(x => x.match_id !== chk.match.id);
+        db.matches = db.matches.filter(m => m.id !== chk.match.id);
+      }
+      const target = userById(sw.to);
+      let profile = null;
+      if (target && !blockedBetween(u.id, target.id)) {
+        profile = await publicProfile(target);
+        const d = S.distanceKm(u, target);
+        profile.distanceKm = d == null ? null : Math.round(d);
+      }
+      save();
+      return { ok: true, profile, direction: sw.direction, matchRemoved: !!chk.match, canUndo: undoCheck(u.id).ok };
+    },
+    async report({ reported_user_id, context = 'profile', reason, details = '', match_id } = {}) {
+      const u = me();
+      const reportedId = Number(reported_user_id);
+      if (!reportedId) throw err(400, 'Choose who you are reporting.');
+      if (reportedId === u.id) throw err(400, 'You cannot report yourself.');
+      if (!userById(reportedId)) throw err(404, 'That person is no longer here.');
+      if (!['profile', 'chat'].includes(context)) throw err(400, 'context must be profile or chat.');
+      const norm = v => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const why = REPORT_REASONS.find(x => norm(x) === norm(reason));
+      if (!why) throw err(400, 'Choose a reason for the report.');
+      details = String(details || '').trim();
+      if (details.length > 500) throw err(400, 'Please keep the note under 500 characters.');
+      let matchId = null;
+      if (match_id !== undefined && match_id !== null && match_id !== '') {
+        const m = this.myMatch(u, match_id);
+        if (!m) throw err(404, 'Match not found.');
+        if ((m.a === u.id ? m.b : m.a) !== reportedId) throw err(400, 'That chat is not with the person you are reporting.');
+        matchId = m.id;
+      }
+      const r = { id: db.nextReport++, reporter_id: u.id, reported_user_id: reportedId, context, match_id: matchId, reason: why, details, status: 'open', created_at: now(), resolved_at: null, resolved_by: null };
+      db.reports.push(r); save();
+      return { ok: true, report: { id: r.id, context, reason: why, status: 'open' }, message: 'Report sent to the moderator' };
+    },
+    async block(blockedUserId) {
+      const u = me();
+      const blockedId = Number(blockedUserId);
+      if (!blockedId) throw err(400, 'Choose who you are blocking.');
+      if (blockedId === u.id) throw err(400, 'You cannot block yourself.');
+      if (!userById(blockedId)) throw err(404, 'That person is no longer here.');
+      if (!db.blocks.some(b => b.blocker_id === u.id && b.blocked_id === blockedId)) db.blocks.push({ id: db.nextBlock++, blocker_id: u.id, blocked_id: blockedId, created_at: now() });
+      const gone = new Set(db.matches.filter(m => (m.a === u.id && m.b === blockedId) || (m.b === u.id && m.a === blockedId)).map(m => m.id));
+      db.messages = db.messages.filter(x => !gone.has(x.match_id));
+      db.pending = (db.pending || []).filter(x => !gone.has(x.match_id));
+      db.matches = db.matches.filter(m => !gone.has(m.id));
+      save();
+      return { ok: true };
+    },
+    async adminReports() {
+      this._admin();
+      const who = id => { const x = userById(id); return x ? { id: x.id, name: x.display_name, displayName: x.display_name, email: x.email, deleted: false } : { id, name: '(deleted user)', displayName: '(deleted user)', email: null, deleted: true }; };
+      const reports = db.reports.slice().sort((a, b) => ((a.status === 'open') === (b.status === 'open') ? (b.created_at.localeCompare(a.created_at) || b.id - a.id) : a.status === 'open' ? -1 : 1))
+        .map(r => ({ id: r.id, context: r.context, matchId: r.match_id || null, reason: r.reason, details: r.details || '', status: r.status, createdAt: r.created_at, resolvedAt: r.resolved_at || null, resolvedBy: r.resolved_by || null, reporter: who(r.reporter_id), reported: who(r.reported_user_id) }));
+      return { reports, open: reports.filter(r => r.status === 'open').length, total: reports.length };
+    },
+    async adminResolveReport(id) {
+      const a = this._admin();
+      const r = db.reports.find(x => x.id === Number(id));
+      if (!r) throw err(404, 'Report not found.');
+      if (r.status !== 'resolved') { r.status = 'resolved'; r.resolved_at = now(); r.resolved_by = a.id; save(); }
+      return { ok: true, report: (await this.adminReports()).reports.find(x => x.id === r.id) };
     },
     async resetPasses() {
       const u = me();
@@ -307,7 +398,7 @@
       const out = [];
       for (const m of db.matches.filter(m => m.a === u.id || m.b === u.id)) {
         const other = userById(m.a === u.id ? m.b : m.a);
-        if (!other) continue;
+        if (!other || blockedBetween(u.id, other.id)) continue;
         const msgs = db.messages.filter(x => x.match_id === m.id);
         const last = msgs[msgs.length - 1];
         out.push({ id: m.id, user: await publicProfile(other), createdAt: m.at,
@@ -316,7 +407,7 @@
       out.sort((a, b) => String(b.lastMessage ? b.lastMessage.createdAt : b.createdAt).localeCompare(String(a.lastMessage ? a.lastMessage.createdAt : a.createdAt)));
       return { matches: out };
     },
-    myMatch(u, id) { const m = db.matches.find(m => m.id === Number(id)); return m && (m.a === u.id || m.b === u.id) ? m : null; },
+    myMatch(u, id) { const m = db.matches.find(m => m.id === Number(id)); return m && (m.a === u.id || m.b === u.id) && !blockedBetween(m.a, m.b) ? m : null; },
     async messages(matchId, after = 0) {
       const u = me();
       const m = this.myMatch(u, matchId);
@@ -480,6 +571,7 @@
       db.messages = db.messages.filter(m => !matchIds.has(m.match_id));
       db.matches = db.matches.filter(m => !matchIds.has(m.id));
       db.swipes = db.swipes.filter(s => s.from !== id && s.to !== id);
+      db.blocks = db.blocks.filter(b => b.blocker_id !== id && b.blocked_id !== id);
       db.modMessages = db.modMessages.filter(m => m.user_id !== id);
       db.invites = db.invites.filter(i => !(i.created_by_user_id === id && !i.used_at));
       db.users.forEach(u => { if (u.invited_by_user_id === id) u.invited_by_user_id = null; });

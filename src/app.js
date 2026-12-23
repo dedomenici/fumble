@@ -342,7 +342,10 @@ function createApp(db, opts = {}) {
   // ---------- Discover & swiping ----------
   app.get('/api/discover', requireUser(async (req, res) => {
     const me = req.user;
-    const rows = await db.all('SELECT * FROM users WHERE id != ? AND id NOT IN (SELECT to_id FROM swipes WHERE from_id = ?)', [me.id, me.id]);
+    const rows = await db.all(
+      'SELECT * FROM users WHERE id != ? AND id NOT IN (SELECT to_id FROM swipes WHERE from_id = ?)' +
+      ' AND id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?) AND id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id = ?)',
+      [me.id, me.id, me.id, me.id]);
     const likedMe = new Set((await db.all("SELECT from_id FROM swipes WHERE to_id = ? AND direction = 'like'", [me.id])).map(r => r.from_id));
     const out = [];
     for (const c of rows) {
@@ -357,7 +360,54 @@ function createApp(db, opts = {}) {
     // People who already like you come first, so a match is easy to find while testing.
     out.sort((a, b) => a._liked - b._liked);
     out.forEach(p => delete p._liked);
-    res.json({ candidates: out, profileComplete: S.profileComplete(me, (await photosOf(me.id)).length) });
+    res.json({ candidates: out, profileComplete: S.profileComplete(me, (await photosOf(me.id)).length), canUndo: await canUndo(me.id) });
+  }));
+
+  // ---------- Blocks ----------
+  // True when either person has blocked the other.
+  async function blockedBetween(a, b) {
+    return !!(await db.get('SELECT 1 AS x FROM blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?) LIMIT 1', [a, b, b, a]));
+  }
+  const pairOf = (x, y) => (x < y ? [x, y] : [y, x]);
+
+  // ---------- Undo swipe ----------
+  const UNDO_WINDOW_MS = 24 * 60 * 60e3;
+  // The swipe table has no id column; SQLite/libSQL rowid serves as the insertion-order tiebreaker.
+  async function lastSwipe(userId) {
+    return db.get('SELECT rowid AS rid, to_id, direction, created_at FROM swipes WHERE from_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1', [userId]);
+  }
+  async function matchBetween(a, b) {
+    const [x, y] = pairOf(a, b);
+    return db.get('SELECT * FROM matches WHERE user_a = ? AND user_b = ?', [x, y]);
+  }
+  async function matchHasMessages(matchId) {
+    return !!(await db.get('SELECT 1 AS x FROM messages WHERE match_id = ? LIMIT 1', [matchId]));
+  }
+  async function undoCheck(userId) {
+    const sw = await lastSwipe(userId);
+    if (!sw) return { ok: false, status: 404, code: 'nothing_to_undo', error: 'Nothing to undo yet.' };
+    if (Date.now() - Date.parse(sw.created_at) > UNDO_WINDOW_MS) return { ok: false, status: 404, code: 'nothing_to_undo', error: 'Your last swipe is more than 24 hours old, so it can’t be undone.' };
+    const m = await matchBetween(userId, sw.to_id);
+    if (m && await matchHasMessages(m.id)) return { ok: false, status: 409, code: 'conversation_started', error: 'You can’t undo this one: you’ve already started chatting with this person.', swipe: sw };
+    return { ok: true, swipe: sw, match: m || null };
+  }
+  async function canUndo(userId) { return (await undoCheck(userId)).ok; }
+
+  app.post('/api/swipes/undo', authenticate, limitBy(lim.writes, userOrIp), wrap(async (req, res) => {
+    const chk = await undoCheck(req.user.id);
+    if (!chk.ok) return res.status(chk.status).json({ error: chk.error, code: chk.code, canUndo: false });
+    const sw = chk.swipe;
+    const stmts = [['DELETE FROM swipes WHERE rowid = ? AND from_id = ?', [sw.rid, req.user.id]]];
+    if (chk.match) stmts.push(['DELETE FROM matches WHERE id = ?', [chk.match.id]]);
+    await db.batch(stmts);
+    const target = await db.get('SELECT * FROM users WHERE id = ?', [sw.to_id]);
+    let profile = null;
+    if (target && !(await blockedBetween(req.user.id, target.id))) {
+      profile = await publicProfile(target);
+      const d = S.distanceKm(req.user, target);
+      profile.distanceKm = d == null ? null : Math.round(d);
+    }
+    res.json({ ok: true, profile, direction: sw.direction, matchRemoved: !!chk.match, canUndo: await canUndo(req.user.id) });
   }));
 
   app.post('/api/swipe', authenticate, limitBy(lim.writes, userOrIp), async (req, res) => {
@@ -368,6 +418,7 @@ function createApp(db, opts = {}) {
     if (toId === req.user.id) return res.status(400).json({ error: 'You cannot swipe on yourself.' });
     const target = await db.get('SELECT * FROM users WHERE id = ?', [toId]);
     if (!target) return res.status(404).json({ error: 'That person is no longer here.' });
+    if (await blockedBetween(req.user.id, toId)) return res.status(403).json({ error: 'You can’t interact with this person.' });
     await db.run('INSERT OR REPLACE INTO swipes (from_id,to_id,direction,created_at) VALUES (?,?,?,?)', [req.user.id, toId, direction, now()]);
     let matched = false, match = null;
     if (direction === 'like') {
@@ -392,7 +443,9 @@ function createApp(db, opts = {}) {
   // ---------- Matches & chat ----------
   async function myMatch(userId, matchId) {
     const m = await db.get('SELECT * FROM matches WHERE id = ?', [Number(matchId)]);
-    return m && (m.user_a === userId || m.user_b === userId) ? m : null;
+    if (!m || !(m.user_a === userId || m.user_b === userId)) return null;
+    if (await blockedBetween(m.user_a, m.user_b)) return null;
+    return m;
   }
 
   app.get('/api/matches', requireUser(async (req, res) => {
@@ -400,7 +453,7 @@ function createApp(db, opts = {}) {
     const out = [];
     for (const m of rows) {
       const other = await db.get('SELECT * FROM users WHERE id = ?', [m.user_a === req.user.id ? m.user_b : m.user_a]);
-      if (!other) continue;
+      if (!other || await blockedBetween(req.user.id, other.id)) continue;
       const last = await db.get('SELECT * FROM messages WHERE match_id = ? ORDER BY id DESC LIMIT 1', [m.id]);
       out.push({
         id: m.id, user: await publicProfile(other), createdAt: m.created_at,
@@ -508,6 +561,54 @@ function createApp(db, opts = {}) {
       res.status(201).json({ message: modView(await db.get('SELECT * FROM mod_messages WHERE id = ?', [r.id]), false) });
     } catch (e) { next(e); }
   });
+
+  // ---------- Reports & blocks ----------
+  const REPORT_REASONS = ['Fake profile / spam', 'Harassment / abusive', 'Inappropriate photos', 'Underage', 'Other'];
+  const normReason = v => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+  app.post('/api/reports', authenticate, limitBy(lim.writes, userOrIp), wrap(async (req, res) => {
+    const b = req.body || {};
+    const reportedId = idParam(b.reported_user_id !== undefined ? b.reported_user_id : b.reportedUserId);
+    if (!reportedId) return res.status(400).json({ error: 'Choose who you are reporting.' });
+    if (reportedId === req.user.id) return res.status(400).json({ error: 'You cannot report yourself.' });
+    const target = await db.get('SELECT id FROM users WHERE id = ?', [reportedId]);
+    if (!target) return res.status(404).json({ error: 'That person is no longer here.' });
+    const context = b.context === undefined || b.context === '' ? 'profile' : String(b.context);
+    if (!['profile', 'chat'].includes(context)) return res.status(400).json({ error: 'context must be profile or chat.' });
+    const reason = REPORT_REASONS.find(x => normReason(x) === normReason(b.reason));
+    if (!reason) return res.status(400).json({ error: 'Choose a reason for the report.', reasons: REPORT_REASONS });
+    const details = String(b.details == null ? '' : b.details).trim();
+    if (details.length > 500) return res.status(400).json({ error: 'Please keep the note under 500 characters.' });
+    let matchId = null;
+    const rawMatch = b.match_id !== undefined ? b.match_id : b.matchId;
+    if (rawMatch !== undefined && rawMatch !== null && rawMatch !== '') {
+      const m = await myMatch(req.user.id, rawMatch);
+      if (!m) return res.status(404).json({ error: 'Match not found.' });
+      const otherId = m.user_a === req.user.id ? m.user_b : m.user_a;
+      if (otherId !== reportedId) return res.status(400).json({ error: 'That chat is not with the person you are reporting.' });
+      matchId = m.id;
+    }
+    const r = await db.run(
+      'INSERT INTO reports (reporter_id,reported_user_id,context,match_id,reason,details,status,created_at) VALUES (?,?,?,?,?,?,?,?)',
+      [req.user.id, reportedId, context, matchId, reason, details, 'open', now()]);
+    res.status(201).json({ ok: true, report: { id: r.id, context, reason, status: 'open' }, message: 'Report sent to the moderator' });
+  }));
+
+  app.post('/api/blocks', authenticate, limitBy(lim.writes, userOrIp), wrap(async (req, res) => {
+    const b = req.body || {};
+    const blockedId = idParam(b.blocked_user_id !== undefined ? b.blocked_user_id : b.blockedUserId);
+    if (!blockedId) return res.status(400).json({ error: 'Choose who you are blocking.' });
+    if (blockedId === req.user.id) return res.status(400).json({ error: 'You cannot block yourself.' });
+    const target = await db.get('SELECT id FROM users WHERE id = ?', [blockedId]);
+    if (!target) return res.status(404).json({ error: 'That person is no longer here.' });
+    const [x, y] = pairOf(req.user.id, blockedId);
+    await db.batch([
+      ['INSERT OR IGNORE INTO blocks (blocker_id,blocked_id,created_at) VALUES (?,?,?)', [req.user.id, blockedId, now()]],
+      ['DELETE FROM messages WHERE match_id IN (SELECT id FROM matches WHERE user_a = ? AND user_b = ?)', [x, y]],
+      ['DELETE FROM matches WHERE user_a = ? AND user_b = ?', [x, y]],
+    ]);
+    res.json({ ok: true });
+  }));
 
   // ---------- Admin / moderator ----------
   async function requireAdmin(req, res, next) {
@@ -617,6 +718,7 @@ function createApp(db, opts = {}) {
       ['DELETE FROM swipes WHERE from_id = ? OR to_id = ?', [id, id]],
       ['DELETE FROM photos WHERE user_id = ?', [id]],
       ['DELETE FROM sessions WHERE user_id = ?', [id]],
+      ['DELETE FROM blocks WHERE blocker_id = ? OR blocked_id = ?', [id, id]],
       ['DELETE FROM mod_messages WHERE user_id = ?', [id]],
       ['UPDATE mod_messages SET sender_id = NULL WHERE sender_id = ?', [id]],
       ['DELETE FROM invites WHERE created_by_user_id = ? AND used_at IS NULL', [id]],
@@ -671,6 +773,31 @@ function createApp(db, opts = {}) {
       commit,
     };
   }
+  // Reports queue for moderators: open first, newest first.
+  async function reportView(r) {
+    const rep = await db.get('SELECT id, display_name, email FROM users WHERE id = ?', [r.reporter_id]);
+    const tgt = await db.get('SELECT id, display_name, email FROM users WHERE id = ?', [r.reported_user_id]);
+    const who = (u, id) => u ? { id: u.id, name: u.display_name, displayName: u.display_name, email: u.email, deleted: false } : { id, name: '(deleted user)', displayName: '(deleted user)', email: null, deleted: true };
+    return {
+      id: r.id, context: r.context, matchId: r.match_id || null, reason: r.reason, details: r.details || '', status: r.status,
+      createdAt: r.created_at, resolvedAt: r.resolved_at || null, resolvedBy: r.resolved_by || null,
+      reporter: who(rep, r.reporter_id), reported: who(tgt, r.reported_user_id),
+    };
+  }
+  app.get('/api/admin/reports', adminOnly(async (req, res) => {
+    const rows = await db.all("SELECT * FROM reports ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, created_at DESC, id DESC");
+    const reports = [];
+    for (const r of rows) reports.push(await reportView(r));
+    res.json({ reports, open: reports.filter(r => r.status === 'open').length, total: reports.length });
+  }));
+  app.post('/api/admin/reports/:id/resolve', limitBy(lim.admin, userOrIp), adminOnly(async (req, res) => {
+    const id = idParam(req.params.id);
+    const r = id ? await db.get('SELECT * FROM reports WHERE id = ?', [id]) : null;
+    if (!r) return res.status(404).json({ error: 'Report not found.' });
+    if (r.status !== 'resolved') await db.run("UPDATE reports SET status = 'resolved', resolved_at = ?, resolved_by = ? WHERE id = ?", [now(), req.user.id, id]);
+    res.json({ ok: true, report: await reportView(await db.get('SELECT * FROM reports WHERE id = ?', [id])) });
+  }));
+
   app.get('/api/admin/debug', adminOnly(async (req, res) => res.json(await debugInfo(req))));
   app.post('/api/admin/demo/seed', limitBy(lim.admin, userOrIp), adminOnly(async (req, res) => {
     const r = await seedLib.seed(db);
