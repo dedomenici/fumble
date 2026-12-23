@@ -648,10 +648,149 @@
       if (modHtml) { list.innerHTML = modHtml; $('#modthread').onclick = () => go('modchat'); return; } list.innerHTML = '<div class="empty"><h2>No matches yet</h2><p>When you and someone both say hello, they’ll show up here.</p><button class="btn primary" id="godisc">Start looking</button></div>'; $('#godisc').onclick = () => go('discover'); return; }
     const fresh = data.matches.filter(m => !m.lastMessage);
     list.innerHTML = modHtml + (fresh.length ? '<div class="matchrow">' + fresh.map(m => '<button data-id="' + m.id + '"><img src="' + esc(photo(m.user)) + '" alt=""><div>' + esc(m.user.displayName) + '</div></button>').join('') + '</div>' : '') +
-      data.matches.map(m => '<button class="thread" data-id="' + m.id + '"><img src="' + esc(photo(m.user)) + '" alt=""><div class="t-body"><div class="t-name">' + esc(m.user.displayName) + '</div>' +
-        '<div class="t-last">' + (m.lastMessage ? (m.lastMessage.mine ? 'You: ' : '') + esc(m.lastMessage.body) : 'Say hello 👋') + '</div></div></button>').join('');
-    $$('[data-id]', list).forEach(b => b.onclick = () => go('chat', Number(b.dataset.id)));
+      data.matches.map(m => '<div class="mswipe" data-mid="' + m.id + '"><div class="mswipe-actions" aria-hidden="true">' +
+        '<button type="button" class="mswipe-btn unmatch" data-unmatch="' + m.id + '" tabindex="-1">Unmatch</button>' +
+        '<button type="button" class="mswipe-btn report" data-report="' + m.id + '" tabindex="-1">Report</button></div>' +
+        '<div class="thread mswipe-row" role="button" tabindex="0" data-id="' + m.id + '"><img src="' + esc(photo(m.user)) + '" alt="" draggable="false"><div class="t-body"><div class="t-name">' + esc(m.user.displayName) + '</div>' +
+        '<div class="t-last">' + (m.lastMessage ? (m.lastMessage.mine ? 'You: ' : '') + esc(m.lastMessage.body) : 'Say hello 👋') + '</div></div>' +
+        '<button type="button" class="mswipe-more" data-more="' + m.id + '" aria-label="More options for ' + esc(m.user.displayName) + '" aria-expanded="false" title="Unmatch or report">⋯</button></div></div>').join('') +
+      (data.matches.length ? '<p class="hint mswipe-hint">Swipe a match to the right to unmatch or report.</p>' : '');
+    $$('.matchrow [data-id]', list).forEach(b => b.onclick = () => go('chat', Number(b.dataset.id)));
     if ($('#modthread')) $('#modthread').onclick = () => go('modchat');
+    wireMatchSwipes(list, data.matches);
+  }
+
+  // ---------- swipe right on a match row: Unmatch / Report ----------
+  const MSWIPE_W = 176;
+  function closeMatchSwipes(except) {
+    $$('.mswipe.open').forEach(w => { if (w !== except) setMatchSwipe(w, false); });
+  }
+  function setMatchSwipe(w, open) {
+    w.classList.toggle('open', open);
+    const row = $('.mswipe-row', w); row.style.transform = open ? 'translateX(' + MSWIPE_W + 'px)' : '';
+    const acts = $('.mswipe-actions', w); acts.setAttribute('aria-hidden', open ? 'false' : 'true');
+    $$('.mswipe-btn', w).forEach(b => { b.tabIndex = open ? 0 : -1; });
+    const more = $('.mswipe-more', w); if (more) more.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  function wireMatchSwipes(list, matches) {
+    const byId = new Map(matches.map(m => [Number(m.id), m]));
+    $$('.mswipe', list).forEach(w => {
+      const row = $('.mswipe-row', w);
+      const id = Number(w.dataset.mid);
+      let st = null, suppressClick = false;
+      row.addEventListener('pointerdown', e => {
+        if (e.button !== undefined && e.button !== 0) return;
+        if (e.target.closest('.mswipe-more')) return;
+        st = { x: e.clientX, y: e.clientY, dx: 0, lock: null, base: w.classList.contains('open') ? MSWIPE_W : 0, id: e.pointerId };
+      });
+      row.addEventListener('pointermove', e => {
+        if (!st || e.pointerId !== st.id) return;
+        const dx = e.clientX - st.x, dy = e.clientY - st.y;
+        if (!st.lock) {
+          if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+          // Vertical movement = scrolling the list; let the browser handle it.
+          st.lock = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'h' : 'v';
+          if (st.lock === 'h') { try { row.setPointerCapture(e.pointerId); } catch {} row.classList.add('dragging'); closeMatchSwipes(w); }
+        }
+        if (st.lock !== 'h') return;
+        st.dx = dx;
+        const x = Math.max(0, Math.min(MSWIPE_W + 24, st.base + dx));
+        row.style.transform = 'translateX(' + x + 'px)';
+      });
+      const end = e => {
+        if (!st || (e.pointerId !== undefined && e.pointerId !== st.id)) return;
+        const wasH = st.lock === 'h';
+        row.classList.remove('dragging');
+        if (wasH) {
+          const x = Math.max(0, st.base + st.dx);
+          setMatchSwipe(w, x > MSWIPE_W * 0.45);
+          suppressClick = true; setTimeout(() => { suppressClick = false; }, 350);
+        }
+        st = null;
+      };
+      row.addEventListener('pointerup', end);
+      row.addEventListener('pointercancel', end);
+      row.addEventListener('click', e => {
+        if (suppressClick) { e.preventDefault(); e.stopPropagation(); return; }
+        if (e.target.closest('.mswipe-more')) return;
+        if (w.classList.contains('open')) { setMatchSwipe(w, false); return; }
+        if ($('.mswipe.open', list)) { closeMatchSwipes(); return; }
+        go('chat', id);
+      });
+      row.addEventListener('keydown', e => {
+        if (e.target !== row) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go('chat', id); }
+        if (e.key === 'ArrowRight') { e.preventDefault(); closeMatchSwipes(w); setMatchSwipe(w, true); }
+        if (e.key === 'Escape') setMatchSwipe(w, false);
+      });
+      $('.mswipe-more', w).onclick = e => {
+        e.stopPropagation();
+        const open = !w.classList.contains('open');
+        closeMatchSwipes(w); setMatchSwipe(w, open);
+      };
+      $('.mswipe-btn.unmatch', w).onclick = e => { e.stopPropagation(); confirmUnmatch(id, byId.get(id)); };
+      $('.mswipe-btn.report', w).onclick = e => {
+        e.stopPropagation();
+        const m = byId.get(id); if (!m) return;
+        setMatchSwipe(w, false);
+        openReportModal({ userId: m.user.id, name: m.user.displayName, context: 'chat', matchId: id });
+      };
+    });
+    if (!wireMatchSwipes.docWired) {
+      wireMatchSwipes.docWired = true;
+      document.addEventListener('pointerdown', e => { if (!e.target.closest || !e.target.closest('.mswipe')) closeMatchSwipes(); }, true);
+    }
+  }
+
+  function confirmUnmatch(id, m) {
+    $$('.overlay.unmatchoverlay').forEach(o => o.remove());
+    const name = m && m.user ? m.user.displayName : 'this person';
+    const o = document.createElement('div');
+    o.className = 'overlay unmatchoverlay'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-labelledby', 'unmatchtitle');
+    o.innerHTML = '<div class="sheet"><h2 id="unmatchtitle">Are you sure?</h2>' +
+      '<p class="hint">Unmatch with ' + esc(name) + '? They’ll disappear from your matches, and you won’t be able to message each other. You can undo this for a few minutes.</p>' +
+      '<div class="sheetbtns"><button class="btn ghost" type="button" id="unmatchcancel">Cancel</button><button class="btn danger" type="button" id="unmatchyes">Yes, unmatch</button></div>' +
+      '<p class="error" id="unmatcherr" hidden></p></div>';
+    document.body.appendChild(o);
+    const close = () => { o.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    o.addEventListener('click', e => { if (e.target === o) close(); });
+    $('#unmatchcancel', o).onclick = close;
+    $('#unmatchyes', o).onclick = async () => {
+      const btn = $('#unmatchyes', o); btn.disabled = true;
+      try {
+        await api.unmatch(id);
+        close(); closeMatchSwipes();
+        if (view === 'matches') await renderMatches();
+        showUndoToast('Unmatched with ' + name, id, name);
+      } catch (err) { btn.disabled = false; const eb = $('#unmatcherr', o); eb.textContent = err.message; eb.hidden = false; }
+    };
+    $('#unmatchcancel', o).focus();
+  }
+
+  let undoToastT;
+  function hideUndoToast() { const t = document.getElementById('undotoast'); if (t) t.classList.remove('show'); clearTimeout(undoToastT); }
+  function showUndoToast(msg, matchId, name) {
+    let t = document.getElementById('undotoast');
+    if (!t) {
+      t = document.createElement('div'); t.id = 'undotoast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite');
+      document.body.appendChild(t);
+    }
+    t.innerHTML = '<span class="undo-msg"></span><button type="button" class="undo-btn" id="undotoastbtn">Undo</button>';
+    $('.undo-msg', t).textContent = msg;
+    t.classList.add('show');
+    clearTimeout(undoToastT);
+    undoToastT = setTimeout(() => t.classList.remove('show'), 10000);
+    $('#undotoastbtn', t).onclick = async () => {
+      const b = $('#undotoastbtn', t); b.disabled = true;
+      try {
+        await api.restoreMatch(matchId);
+        hideUndoToast();
+        if (view === 'matches') await renderMatches();
+        toast((name || 'Your match') + ' is back in your matches.');
+      } catch (e) { b.disabled = false; toast(e.message); }
+    };
   }
 
   // ---------- chat ----------
@@ -1706,6 +1845,7 @@ $('#previewclose', o).focus();
       (demo.present ? '<button class="btn small" id="demorefresh" type="button">Refresh demo profiles &amp; photos</button>' : '') +
       (demo.present ? '<button class="btn small danger" id="democlear" type="button">Clear demo profiles</button>' : '') +
       '<button class="btn small" id="demoresetswipes" type="button">Reset demo swipes (show all profiles again)</button>' +
+      (demo.present ? '<button class="btn small" id="demomatchall" type="button">Match me with all demo profiles</button>' : '') +
       '<button class="btn small" id="debugrefresh" type="button">Refresh</button></div>';
   }
   function chatBotHtml(cb) {
@@ -1754,6 +1894,15 @@ $('#previewclose', o).focus();
         toast('Demo swipes reset: ' + (r.swipesCleared || 0) + ' swipe' + (r.swipesCleared === 1 ? '' : 's') + ' and ' + (r.matchesCleared || 0) + ' demo match' + (r.matchesCleared === 1 ? '' : 'es') + ' cleared. All demo profiles are back in Discover.');
       } catch (e) { toast(e.message); }
       resetBtn.disabled = false;
+    };
+    const matchAllBtn = $('#demomatchall');
+    if (matchAllBtn) matchAllBtn.onclick = async () => {
+      matchAllBtn.disabled = true;
+      try {
+        const r = await api.adminDemoMatchAll();
+        toast('Matched with ' + (r.matched || 0) + ' demo profile' + (r.matched === 1 ? '' : 's') + '. Find them in Matches.');
+      } catch (e) { toast(e.message); }
+      matchAllBtn.disabled = false;
     };
     const dl = $('#demologin');
     if (dl && d.demo && d.demo.login) dl.onclick = async () => {

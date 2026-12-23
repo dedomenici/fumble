@@ -214,6 +214,58 @@ async function flow(browser, url, label, shots) {
   await page.waitForSelector('.thread');
   const threads = await page.$$eval('.thread .t-name', els => els.map(e => e.textContent));
   check('matches list shows matches (' + threads.join(', ') + ')', threads.length >= 2);
+
+  // Swipe right on a match row: Unmatch / Report, "Are you sure?", Undo
+  {
+    const rowsBefore = await page.$$eval('.mswipe', els => els.map(e => Number(e.dataset.mid)));
+    const first = await page.$('.mswipe');
+    const box = first && await first.boundingBox();
+    if (box) {
+      const y = box.y + box.height / 2, x0 = box.x + 40;
+      await page.touchscreen.touchStart(x0, y);
+      for (let i = 1; i <= 10; i++) { await page.touchscreen.touchMove(x0 + i * 20, y); await sleep(16); }
+      await page.touchscreen.touchEnd();
+      await sleep(400);
+    }
+    const rev = await page.evaluate(() => {
+      const w = document.querySelector('.mswipe'); if (!w) return null;
+      const wr = w.getBoundingClientRect();
+      const vis = sel => { const b = w.querySelector(sel); const r = b.getBoundingClientRect(); const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.left >= wr.left - 1 && !!t && (t === b || b.contains(t)); };
+      return { open: w.classList.contains('open'), unmatch: vis('.mswipe-btn.unmatch'), report: vis('.mswipe-btn.report'), hash: location.hash, chat: !!document.querySelector('.chat-head'), name: w.querySelector('.t-name').textContent };
+    });
+    if (shots) await page.screenshot({ path: path.join(OUT, shots + '-match-swipe.png') });
+    check('matches: swipe right reveals Unmatch and Report (' + JSON.stringify(rev) + ')', !!rev && rev.open && rev.unmatch && rev.report && !rev.chat);
+    await page.click('.mswipe.open .mswipe-btn.unmatch');
+    await page.waitForSelector('#unmatchyes', { timeout: 4000 }).catch(() => {});
+    const conf = await page.evaluate(() => { const o = document.querySelector('.unmatchoverlay'); return o ? o.textContent : ''; });
+    check('matches: tapping Unmatch asks "Are you sure?" with Yes, unmatch + Cancel', /Are you sure\?/.test(conf) && /Yes, unmatch/.test(conf) && /Cancel/.test(conf));
+    if (shots) await page.screenshot({ path: path.join(OUT, shots + '-match-unmatch-confirm.png') });
+    await page.click('#unmatchcancel');
+    await sleep(200);
+    check('matches: Cancel keeps the match', !(await page.$('.unmatchoverlay')) && (await page.$$('.mswipe')).length === rowsBefore.length);
+    // Re-open actions via the desktop-friendly ⋯ button, then confirm.
+    await page.$eval('.mswipe .mswipe-more', b => b.click());
+    await sleep(300);
+    await page.click('.mswipe.open .mswipe-btn.unmatch');
+    await page.waitForSelector('#unmatchyes');
+    await page.click('#unmatchyes');
+    await page.waitForSelector('#undotoast.show', { timeout: 4000 }).catch(() => {});
+    await sleep(300);
+    const afterUn = await page.evaluate(() => ({ ids: [...document.querySelectorAll('.mswipe')].map(e => Number(e.dataset.mid)), toast: (document.querySelector('#undotoast.show') || {}).textContent || '', undo: !!document.querySelector('#undotoast.show #undotoastbtn') }));
+    if (shots) await page.screenshot({ path: path.join(OUT, shots + '-match-undo-toast.png') });
+    check('matches: confirming unmatch removes the row (' + rowsBefore.length + ' -> ' + afterUn.ids.length + ')', afterUn.ids.length === rowsBefore.length - 1 && !afterUn.ids.includes(rowsBefore[0]));
+    check('matches: Undo toast shows "' + afterUn.toast.trim() + '"', /^Unmatched with /.test(afterUn.toast.trim()) && /Undo/.test(afterUn.toast) && afterUn.undo);
+    await page.click('#undotoastbtn');
+    await page.waitForFunction(n => document.querySelectorAll('.mswipe').length === n, { timeout: 4000 }, rowsBefore.length).catch(() => {});
+    const afterUndo = await page.evaluate(() => ({ ids: [...document.querySelectorAll('.mswipe')].map(e => Number(e.dataset.mid)), toast: !!document.querySelector('#undotoast.show') }));
+    check('matches: Undo restores the match (' + afterUndo.ids.length + ' rows)', afterUndo.ids.length === rowsBefore.length && afterUndo.ids.includes(rowsBefore[0]) && !afterUndo.toast);
+    // Tapping a row still opens the chat.
+    await page.click('.mswipe .mswipe-row');
+    await page.waitForSelector('.chat-head', { timeout: 4000 }).catch(() => {});
+    check('matches: tapping a match row still opens the chat', !!(await page.$('.chat-head')));
+    if (await page.$('#backmatches')) await page.click('#backmatches');
+    await page.waitForSelector('.mswipe');
+  }
   await page.reload({ waitUntil: 'networkidle0' });
   await page.waitForSelector('.nav');
   check('still logged in after reload', !(await page.$('#gpw')) && !(await page.$('#authform')));
@@ -581,6 +633,55 @@ async function flow(browser, url, label, shots) {
     await page.waitForFunction(() => [...document.querySelectorAll('#modpreview .msg')].some(m => m.textContent.includes('Hello from the Fumble team')));
     check('mod: admin sent a direct moderator message', true);
     if (shots) await page.screenshot({ path: path.join(OUT, shots + '-mod.png'), fullPage: true });
+    // Mod demo tool: Match me with all demo profiles
+    if (await page.$('#backmod')) { await page.click('#backmod'); await sleep(500); }
+    await page.click('.nav button[data-view=mod]');
+    await page.waitForSelector('#debugbody dl');
+    const hasMatchAll = !!(await page.$('#demomatchall'));
+    const nextToReset = await page.evaluate(() => { const r = document.getElementById('demoresetswipes'), m = document.getElementById('demomatchall'); return !!(r && m && r.parentElement === m.parentElement); });
+    check('mod: "Match me with all demo profiles" button sits with "Reset demo swipes"', hasMatchAll && nextToReset);
+    if (hasMatchAll) {
+      await page.$eval('#demomatchall', b => b.click());
+      await page.waitForFunction(() => /Matched with \d+ demo profile/.test((document.getElementById('toast') || {}).textContent || ''), { timeout: 6000 }).catch(() => {});
+      const tt = await page.$eval('#toast', t => t.textContent);
+      const mm = await page.evaluate(async () => (await (window.__api || { matches: async () => null }).matches()));
+      await page.click('.nav button[data-view=matches]');
+      await page.waitForSelector('#matchlist');
+      await sleep(800);
+      const nRows = (await page.$$('.mswipe')).length;
+      check('mod: match-all matched the demo profiles (' + tt + '; ' + nRows + ' matches listed)', /Matched with ([2-9]|\d\d+) demo profiles/.test(tt) && nRows >= 20);
+      if (shots) await page.screenshot({ path: path.join(OUT, shots + '-mod-match-all.png'), fullPage: true });
+    }
+  }
+  if (!isAdminNow && !label.startsWith('Static')) {
+    // Live server: log in as the seeded demo admin to check the Mod "Match me with all demo profiles" tool.
+    await page.click('.nav button[data-view=profile]');
+    await page.waitForSelector('#logout');
+    await page.click('#logout');
+    await page.waitForSelector('#authform');
+    await page.click('[data-tab=login]');
+    await page.waitForSelector('#aemail');
+    await page.type('#aemail', 'demo@fumble.app');
+    await page.type('#apw', 'fumble123');
+    await page.click('#authform button[type=submit]');
+    await page.waitForSelector('.nav');
+    if (await page.$('.nav button[data-view=mod]')) {
+      await page.click('.nav button[data-view=mod]');
+      await page.waitForSelector('#debugbody dl');
+      const hasMatchAll = !!(await page.$('#demomatchall'));
+      const nextToReset = await page.evaluate(() => { const r = document.getElementById('demoresetswipes'), m = document.getElementById('demomatchall'); return !!(r && m && r.parentElement === m.parentElement); });
+      check('mod: "Match me with all demo profiles" button sits with "Reset demo swipes"', hasMatchAll && nextToReset);
+      if (hasMatchAll) {
+        await page.$eval('#demomatchall', b => b.click());
+        await page.waitForFunction(() => /Matched with \d+ demo profile/.test((document.getElementById('toast') || {}).textContent || ''), { timeout: 6000 }).catch(() => {});
+        const tt = await page.$eval('#toast', t => t.textContent);
+        await page.click('.nav button[data-view=matches]');
+        await page.waitForSelector('#matchlist');
+        await sleep(800);
+        const nRows = (await page.$$('.mswipe')).length;
+        check('mod: match-all matched the demo profiles (' + tt + '; ' + nRows + ' matches listed)', /Matched with ([2-9]|\d\d+) demo profiles/.test(tt) && nRows >= 20);
+      }
+    } else check('mod: demo admin login shows the Mod tab', false);
   }
   await page.click('.nav button[data-view=profile]');
   await page.waitForSelector('#logout');

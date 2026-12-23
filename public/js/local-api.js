@@ -128,6 +128,7 @@
     like(a, b); like(b, a);
     let m = db.matches.find(m => m.a === x && m.b === y);
     if (!m) { m = { id: db.nextMatch++, a: x, b: y, at: now() }; db.matches.push(m); }
+    else if (m.unmatched_at) { m.unmatched_at = null; m.unmatched_by = null; }
     return m;
   }
   function addMsg(matchId, sender, body) { db.messages.push({ id: db.nextMsg++, match_id: matchId, sender_id: sender, body, at: now() }); }
@@ -452,6 +453,8 @@
       db.swipes = db.swipes.filter(s => !(s.from === u.id && s.to === toId));
       db.swipes.push({ from: u.id, to: toId, direction, at: now() });
       let matched = false, match = null;
+      // Demo mode for the moderator: liking a seeded demo profile makes it like you back (instant match).
+      if (direction === 'like' && u.is_admin && isDemoAccount(target)) like(toId, u.id);
       if (direction === 'like' && db.swipes.some(s => s.from === toId && s.to === u.id && s.direction === 'like')) {
         const m = makeMatch(u.id, toId); matched = true; match = { id: m.id, user: await publicProfile(target) };
       }
@@ -541,7 +544,7 @@
     async matches() {
       const u = me();
       const out = [];
-      for (const m of db.matches.filter(m => m.a === u.id || m.b === u.id)) {
+      for (const m of db.matches.filter(m => (m.a === u.id || m.b === u.id) && !m.unmatched_at)) {
         const other = userById(m.a === u.id ? m.b : m.a);
         if (!other || blockedBetween(u.id, other.id)) continue;
         this._purgeChatPhotos();
@@ -584,7 +587,29 @@
       if (!jpeg && !png && !webp) throw err(400, 'Please send a JPEG, PNG or WebP photo.');
       return 'data:' + (jpeg ? 'image/jpeg' : png ? 'image/png' : 'image/webp') + ';base64,' + m[2].replace(/\s+/g, '');
     },
-    myMatch(u, id) { const m = db.matches.find(m => m.id === Number(id)); return m && (m.a === u.id || m.b === u.id) && !blockedBetween(m.a, m.b) ? m : null; },
+    myMatch(u, id) { const m = db.matches.find(m => m.id === Number(id)); return m && (m.a === u.id || m.b === u.id) && !m.unmatched_at && !blockedBetween(m.a, m.b) ? m : null; },
+    // Preview copies of POST /api/matches/:id/unmatch and /restore (reversible unmatch, chat kept).
+    async unmatch(matchId) {
+      const u = me();
+      const m = db.matches.find(m => m.id === Number(matchId));
+      if (!m || !(m.a === u.id || m.b === u.id)) throw err(404, 'Match not found.');
+      if (!m.unmatched_at) { m.unmatched_at = now(); m.unmatched_by = u.id; }
+      save();
+      return { ok: true, matchId: m.id, unmatched: true };
+    },
+    async restoreMatch(matchId) {
+      const u = me();
+      const m = db.matches.find(m => m.id === Number(matchId));
+      if (!m || !(m.a === u.id || m.b === u.id)) throw err(404, 'Match not found.');
+      if (m.unmatched_at) {
+        if (Number(m.unmatched_by) !== u.id) throw err(403, 'Only the person who unmatched can undo it.');
+        if (Date.now() - Date.parse(m.unmatched_at) > 5 * 60e3) throw err(410, 'The time to undo this unmatch has passed.');
+        if (blockedBetween(m.a, m.b)) throw err(404, 'Match not found.');
+        m.unmatched_at = null; m.unmatched_by = null;
+        save();
+      }
+      return { ok: true, matchId: m.id, restored: true };
+    },
     async messages(matchId, after = 0) {
       const u = me();
       const m = this.myMatch(u, matchId);
@@ -806,6 +831,22 @@
       let r = syncDemoRoster();
       if (!db.users.some(isDemoAccount)) { await addDemoProfiles(); r = { added: db.users.filter(isDemoAccount).length, refreshed: 0 }; }
       return Object.assign({ ok: true, added: r.added, refreshed: r.refreshed }, await this.adminDebug());
+    },
+    // Preview copy of POST /api/mod/demo/match-all (admin only; seeded demo profiles only).
+    async adminDemoMatchAll() {
+      const a = this._admin();
+      const demos = db.users.filter(x => isDemoAccount(x) && x.id !== a.id && !x.suspended);
+      let matched = 0, restored = 0;
+      for (const d of demos) {
+        if (blockedBetween(a.id, d.id)) continue;
+        const [x, y] = a.id < d.id ? [a.id, d.id] : [d.id, a.id];
+        const m = db.matches.find(m => m.a === x && m.b === y);
+        if (m && m.unmatched_at) restored++;
+        makeMatch(a.id, d.id);
+        matched++;
+      }
+      save();
+      return { ok: true, matched, restored, demoProfiles: demos.length };
     },
     // Preview copy of POST /api/mod/demo/reset-swipes (admin only).
     async adminDemoResetSwipes() {

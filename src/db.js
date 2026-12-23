@@ -87,6 +87,9 @@ const ADDED_COLUMNS = [
   // Sexual orientation (profile) and preferred sexual orientations for Discover (JSON array; [] = everyone).
   ['users', 'sexual_orientation', "TEXT NOT NULL DEFAULT ''"],
   ['users', 'pref_orientations', "TEXT NOT NULL DEFAULT '[]'"],
+  // Reversible unmatch: an unmatched match (and its chat) is hidden, and can be restored with Undo.
+  ['matches', 'unmatched_at', 'TEXT'],
+  ['matches', 'unmatched_by', 'INTEGER'],
 ];
 
 const CHAT_PHOTO_TTL_MS = 24 * 60 * 60e3;

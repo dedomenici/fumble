@@ -85,6 +85,8 @@
       report: b => req('POST', '/api/reports', b),
       block: blockedUserId => req('POST', '/api/blocks', { blocked_user_id: blockedUserId }),
       matches: () => req('GET', '/api/matches').then(fixPhotos),
+      unmatch: id => req('POST', '/api/matches/' + encodeURIComponent(id) + '/unmatch', {}),
+      restoreMatch: id => req('POST', '/api/matches/' + encodeURIComponent(id) + '/restore', {}),
       messages: (id, after = 0) => req('GET', '/api/matches/' + id + '/messages?after=' + after).then(fixPhotos),
       sendMessage: (id, body, image) => req('POST', '/api/matches/' + id + '/messages', image ? { body: body || '', image } : { body }),
       invites: () => req('GET', '/api/invites'),
@@ -107,6 +109,7 @@
       adminDemoClear: () => req('POST', '/api/admin/demo/clear', {}),
       adminDemoRefresh: () => req('POST', '/api/admin/demo/refresh', {}),
       adminDemoResetSwipes: () => req('POST', '/api/mod/demo/reset-swipes', {}),
+      adminDemoMatchAll: () => req('POST', '/api/mod/demo/match-all', {}),
       adminSettings: b => req('PUT', '/api/admin/settings', b),
     };
   }

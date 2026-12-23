@@ -593,11 +593,18 @@ function createApp(db, opts = {}) {
     await db.run('INSERT OR REPLACE INTO swipes (from_id,to_id,direction,created_at) VALUES (?,?,?,?)', [req.user.id, toId, direction, now()]);
     let matched = false, match = null;
     if (direction === 'like') {
+      // Demo mode for the moderator: liking a seeded demo profile makes it like you back (instant match).
+      // Only seeded demo accounts (@fumble.app / @demo.fumble.app) ever do this; real people never auto-match.
+      if (req.user.is_admin && chatbot.isDemoAccount(target)) {
+        await db.run("INSERT OR REPLACE INTO swipes (from_id,to_id,direction,created_at) VALUES (?,?,'like',?)", [toId, req.user.id, now()]);
+      }
       const back = await db.get("SELECT 1 AS x FROM swipes WHERE from_id = ? AND to_id = ? AND direction = 'like'", [toId, req.user.id]);
       if (back) {
         const [a, b] = req.user.id < toId ? [req.user.id, toId] : [toId, req.user.id];
         let m = await db.get('SELECT * FROM matches WHERE user_a = ? AND user_b = ?', [a, b]);
         if (!m) { const r = await db.run('INSERT INTO matches (user_a,user_b,created_at) VALUES (?,?,?)', [a, b, now()]); m = { id: r.id }; }
+        // Liking each other again brings back a match that was unmatched earlier (with its chat history).
+        else if (m.unmatched_at) await db.run('UPDATE matches SET unmatched_at = NULL, unmatched_by = NULL WHERE id = ?', [m.id]);
         matched = true;
         match = { id: m.id, user: await publicProfile(target) };
       }
@@ -648,12 +655,13 @@ function createApp(db, opts = {}) {
   async function myMatch(userId, matchId) {
     const m = await db.get('SELECT * FROM matches WHERE id = ?', [Number(matchId)]);
     if (!m || !(m.user_a === userId || m.user_b === userId)) return null;
+    if (m.unmatched_at) return null; // unmatched (hidden until restored)
     if (await blockedBetween(m.user_a, m.user_b)) return null;
     return m;
   }
 
   app.get('/api/matches', requireUser(async (req, res) => {
-    const rows = await db.all('SELECT * FROM matches WHERE user_a = ? OR user_b = ? ORDER BY id DESC', [req.user.id, req.user.id]);
+    const rows = await db.all('SELECT * FROM matches WHERE (user_a = ? OR user_b = ?) AND unmatched_at IS NULL ORDER BY id DESC', [req.user.id, req.user.id]);
     const out = [];
     for (const m of rows) {
       const other = await db.get('SELECT * FROM users WHERE id = ?', [m.user_a === req.user.id ? m.user_b : m.user_a]);
@@ -716,6 +724,33 @@ function createApp(db, opts = {}) {
   });
 
 
+  // ---------- Unmatch (reversible) ----------
+  const UNMATCH_UNDO_WINDOW_MS = 5 * 60e3;
+  // Participant-only lookup that also finds unmatched matches.
+  async function participantMatch(userId, matchId) {
+    const id = Number(matchId);
+    if (!Number.isInteger(id) || id <= 0) return null;
+    const m = await db.get('SELECT * FROM matches WHERE id = ?', [id]);
+    return m && (m.user_a === userId || m.user_b === userId) ? m : null;
+  }
+  app.post('/api/matches/:id/unmatch', authenticate, limitBy(lim.writes, userOrIp), wrap(async (req, res) => {
+    const m = await participantMatch(req.user.id, req.params.id);
+    if (!m) return res.status(404).json({ error: 'Match not found.' });
+    // Idempotent: unmatching an already-unmatched match keeps the original unmatch.
+    if (!m.unmatched_at) await db.run('UPDATE matches SET unmatched_at = ?, unmatched_by = ? WHERE id = ? AND unmatched_at IS NULL', [now(), req.user.id, m.id]);
+    res.json({ ok: true, matchId: m.id, unmatched: true });
+  }));
+  app.post('/api/matches/:id/restore', authenticate, limitBy(lim.writes, userOrIp), wrap(async (req, res) => {
+    const m = await participantMatch(req.user.id, req.params.id);
+    if (!m) return res.status(404).json({ error: 'Match not found.' });
+    if (!m.unmatched_at) return res.json({ ok: true, matchId: m.id, restored: true });
+    if (Number(m.unmatched_by) !== req.user.id) return res.status(403).json({ error: 'Only the person who unmatched can undo it.' });
+    if (Date.now() - Date.parse(m.unmatched_at) > UNMATCH_UNDO_WINDOW_MS) return res.status(410).json({ error: 'The time to undo this unmatch has passed.' });
+    if (await blockedBetween(m.user_a, m.user_b)) return res.status(404).json({ error: 'Match not found.' });
+    await db.run('UPDATE matches SET unmatched_at = NULL, unmatched_by = NULL WHERE id = ?', [m.id]);
+    res.json({ ok: true, matchId: m.id, restored: true });
+  }));
+
   // ---------- Demo-match chatbot ----------
   const pendingReplies = new Set();
   app.locals.pendingDemoReplies = pendingReplies;
@@ -730,7 +765,7 @@ function createApp(db, opts = {}) {
       try {
         if (!(await chatbot.isEnabled(db))) return;
         const still = await db.get('SELECT * FROM matches WHERE id = ?', [m.id]);
-        if (!still || await blockedBetween(m.user_a, m.user_b)) return;
+        if (!still || still.unmatched_at || await blockedBetween(m.user_a, m.user_b)) return;
         // Only reply if nobody (the demo or anyone) has written since the triggering message.
         const latest = await db.get('SELECT id, sender_id FROM messages WHERE match_id = ? ORDER BY id DESC LIMIT 1', [m.id]);
         if (!latest || latest.id !== triggerId) return;
@@ -1107,6 +1142,31 @@ function createApp(db, opts = {}) {
       matches = mids.length;
     }
     res.json({ ok: true, swipesCleared: swipes, matchesCleared: matches, messagesCleared: messages, demoProfiles: demoIds.length });
+  }));
+
+  // Mod / demo tools: match the current admin with every active seeded demo profile.
+  // Creates mutual likes and matches between THIS admin and seeded demo accounts only (is_demo = 1 and
+  // @fumble.app / @demo.fumble.app), restoring demo matches the admin had unmatched. Real people's swipes,
+  // matches and messages are never touched.
+  app.post('/api/mod/demo/match-all', limitBy(lim.admin, userOrIp), adminOnly(async (req, res) => {
+    const me = Number(req.user.id);
+    const demos = await db.all('SELECT id FROM users WHERE ' + seedLib.DEMO_WHERE + ' AND id != ? AND COALESCE(suspended, 0) = 0', [me]);
+    const stmts = [];
+    let matched = 0, restored = 0;
+    const t = now();
+    for (const d of demos) {
+      const id = Number(d.id);
+      if (await blockedBetween(me, id)) continue;
+      const [a, b] = pairOf(me, id);
+      stmts.push(["INSERT OR REPLACE INTO swipes (from_id,to_id,direction,created_at) VALUES (?,?,'like',?)", [me, id, t]]);
+      stmts.push(["INSERT OR REPLACE INTO swipes (from_id,to_id,direction,created_at) VALUES (?,?,'like',?)", [id, me, t]]);
+      const m = await db.get('SELECT id, unmatched_at FROM matches WHERE user_a = ? AND user_b = ?', [a, b]);
+      if (!m) stmts.push(['INSERT INTO matches (user_a,user_b,created_at) VALUES (?,?,?)', [a, b, t]]);
+      else if (m.unmatched_at) { stmts.push(['UPDATE matches SET unmatched_at = NULL, unmatched_by = NULL WHERE id = ?', [m.id]]); restored++; }
+      matched++;
+    }
+    if (stmts.length) await db.batch(stmts);
+    res.json({ ok: true, matched, restored, demoProfiles: demos.length });
   }));
 
   app.get('/api/admin/debug', adminOnly(async (req, res) => res.json(await debugInfo(req))));
