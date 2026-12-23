@@ -8,15 +8,31 @@ const path = require('path');
 const crypto = require('crypto');
 const { hashPassword } = require('./auth');
 const { locate } = require('../public/shared.js');
-const { DEMO_PASSWORD, VIEWER, PROFILES } = require('./seed-data');
+const { DEMO_PASSWORD, VIEWER, PROFILES, PHOTO_CAPTIONS } = require('./seed-data');
+const demoCaption = (key, position) => ((PHOTO_CAPTIONS || {})[key] || [])[position] || '';
 
 const DEMO_DIR = path.join(__dirname, '..', 'public', 'demo');
 const now = () => new Date().toISOString();
 
-async function addPhoto(db, userId, file, position) {
+async function addPhoto(db, userId, file, position, caption = '') {
   const data = fs.readFileSync(path.join(DEMO_DIR, file));
-  await db.run('INSERT INTO photos (id,user_id,position,mime,bytes,data,created_at) VALUES (?,?,?,?,?,?,?)',
-    [crypto.randomUUID(), userId, position, 'image/jpeg', data.length, data, now()]);
+  await db.run('INSERT INTO photos (id,user_id,position,mime,bytes,data,created_at,caption) VALUES (?,?,?,?,?,?,?,?)',
+    [crypto.randomUUID(), userId, position, 'image/jpeg', data.length, data, now(), caption]);
+}
+
+// Give seeded demo photos their photo comments while the comment is still empty (never touches real accounts,
+// and never overwrites a comment a demo profile has since been given).
+async function refreshDemoCaptions(db) {
+  let updated = 0;
+  for (const [key, caps] of Object.entries(PHOTO_CAPTIONS || {})) {
+    for (let i = 0; i < caps.length; i++) {
+      const r = await db.run(
+        "UPDATE photos SET caption = ? WHERE position = ? AND (caption IS NULL OR caption = '') AND user_id IN (SELECT id FROM users WHERE " + DEMO_WHERE + " AND demo_key = ?)",
+        [caps[i], i, key]);
+      updated += r.changes || 0;
+    }
+  }
+  return updated;
 }
 
 async function insertProfile(db, p, email, passwordHash) {
@@ -26,8 +42,8 @@ async function insertProfile(db, p, email, passwordHash) {
      VALUES (?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [email, passwordHash, p.key, p.name, p.birthdate, p.gender, p.city, ll[0], ll[1], p.bio || '',
      JSON.stringify(p.prompts || {}), JSON.stringify(p.prefs || {}), p.hasChildren || '', JSON.stringify(p.relationshipTypes || []), JSON.stringify(p.interests || []), now()]);
-  await addPhoto(db, r.id, p.key + '.jpg', 0);
-  if (fs.existsSync(path.join(DEMO_DIR, p.key + '-2.jpg'))) await addPhoto(db, r.id, p.key + '-2.jpg', 1);
+  await addPhoto(db, r.id, p.key + '.jpg', 0, demoCaption(p.key, 0));
+  if (fs.existsSync(path.join(DEMO_DIR, p.key + '-2.jpg'))) await addPhoto(db, r.id, p.key + '-2.jpg', 1, demoCaption(p.key, 1));
   return r.id;
 }
 
@@ -182,10 +198,10 @@ async function syncDemoRoster(db) {
       added++;
     } else {
       await db.run('DELETE FROM photos WHERE user_id = ?', [id]);
-      await addPhoto(db, id, p.key + '.jpg', 0);
+      await addPhoto(db, id, p.key + '.jpg', 0, demoCaption(p.key, 0));
       // Keep seeded demo profiles on the gender in the seed data (e.g. newly introduced gender options).
       if (p.gender) await db.run('UPDATE users SET gender = ? WHERE id = ? AND ' + DEMO_WHERE, [p.gender, id]);
-      if (fs.existsSync(path.join(DEMO_DIR, p.key + '-2.jpg'))) await addPhoto(db, id, p.key + '-2.jpg', 1);
+      if (fs.existsSync(path.join(DEMO_DIR, p.key + '-2.jpg'))) await addPhoto(db, id, p.key + '-2.jpg', 1, demoCaption(p.key, 1));
       refreshed++;
     }
   }
@@ -251,4 +267,4 @@ async function syncDemoRosterIfStale(db) {
   return r;
 }
 
-module.exports = { replaceSmokeTestCartoons, seed, seedIfEmpty, refreshDemoTraits, refreshDemoInterests, welcomeNewUser, demoStatus, clearDemo, syncDemoRoster, syncDemoRosterIfStale };
+module.exports = { refreshDemoCaptions, replaceSmokeTestCartoons, seed, seedIfEmpty, refreshDemoTraits, refreshDemoInterests, welcomeNewUser, demoStatus, clearDemo, syncDemoRoster, syncDemoRosterIfStale };

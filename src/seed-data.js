@@ -114,4 +114,25 @@ const PROFILES = [
     prefs: { interestedIn: ['women', 'nonbinary'], ageMin: 24, ageMax: 38, lookingFor: ['dates', 'casual'], maxDistanceKm: 25 } },
 ];
 
-module.exports = { DEMO_PASSWORD, DEMO_EMAIL, VIEWER, PROFILES };
+// Photo comments for demo profiles (by demo key, one per photo in order) so the feature looks alive.
+const PHOTO_CAPTIONS = {
+  robin: ['Out walking, pretending I know the names of trees'],
+  maya: ['Glaze test number 47. This one survived the kiln', 'Pub quiz champions, allegedly'],
+  jonah: ['Mid-mix, mid-thought', 'The bread that finally rose'],
+  priya: ['Day off! No bleeps allowed', 'Bookshop haul, zero regrets'],
+  sam: ['Found the good coffee'],
+  leila: ['Sunday market flowers'],
+  theo: ['Halfway up, fully out of breath'],
+  ash: ['Gig night, ears still ringing'],
+  nora: ['Reading in the park, again'],
+  felix: ['Yes, I made the pasta from scratch'],
+  imani: ['Karaoke face, no apologies'],
+  zara: ['Golden hour by the river'],
+  hana: ['Board game night champion'],
+  ellie: ['Market day finds'],
+  mei: ['Museum wanderer'],
+  sofia: ['Post-run glow, mostly sweat'],
+  luca: ['Vinyl digging'],
+};
+
+module.exports = { DEMO_PASSWORD, DEMO_EMAIL, VIEWER, PROFILES, PHOTO_CAPTIONS };

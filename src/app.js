@@ -90,7 +90,7 @@ function createApp(db, opts = {}) {
       res.set('Vary', 'Origin');
       res.set('Access-Control-Allow-Credentials', 'true');
       res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Site-Gate');
-      res.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     }
     if (req.method === 'OPTIONS') return res.sendStatus(204);
     next();
@@ -175,8 +175,8 @@ function createApp(db, opts = {}) {
   // Version tag so a replaced (re-cropped) photo isn't served from the browser's day-long image cache.
   const photoVersion = t => String(Date.parse(t) || 0).slice(-9);
   async function photosOf(userId) {
-    return (await db.all('SELECT id, position, created_at FROM photos WHERE user_id = ? ORDER BY position, created_at', [userId]))
-      .map(p => ({ id: p.id, url: '/api/photos/' + p.id + '?v=' + photoVersion(p.created_at), position: p.position }));
+    return (await db.all('SELECT id, position, created_at, caption FROM photos WHERE user_id = ? ORDER BY position, created_at', [userId]))
+      .map(p => ({ id: p.id, url: '/api/photos/' + p.id + '?v=' + photoVersion(p.created_at), position: p.position, caption: p.caption || '' }));
   }
   async function publicProfile(u) {
     return {
@@ -367,11 +367,14 @@ function createApp(db, opts = {}) {
         if (!files.length) return res.status(400).json({ error: 'No photo received.' });
         const count = (await db.get('SELECT COUNT(*) AS n FROM photos WHERE user_id = ?', [req.user.id])).n;
         if (count + files.length > config.maxPhotos) return res.status(400).json({ error: `You can have up to ${config.maxPhotos} photos.` });
+        // Optional photo comment sent alongside the upload (multipart field "caption").
+        const cap = S.cleanPhotoCaption(req.body && req.body.caption);
+        if (cap.error) return res.status(400).json({ error: cap.error });
         let pos = count;
         for (const f of files) {
           const img = cleanImage(f.buffer);
-          await db.run('INSERT INTO photos (id,user_id,position,mime,bytes,data,created_at) VALUES (?,?,?,?,?,?,?)',
-            [crypto.randomUUID(), req.user.id, pos++, img.mime, img.data.length, img.data, now()]);
+          await db.run('INSERT INTO photos (id,user_id,position,mime,bytes,data,created_at,caption) VALUES (?,?,?,?,?,?,?,?)',
+            [crypto.randomUUID(), req.user.id, pos++, img.mime, img.data.length, img.data, now(), cap.value]);
         }
         res.status(201).json({ photos: await photosOf(req.user.id) });
       } catch (e) { if (e.status) return res.status(e.status).json({ error: e.message }); next(e); }
@@ -405,6 +408,17 @@ function createApp(db, opts = {}) {
       } catch (e) { if (e.status) return res.status(e.status).json({ error: e.message }); next(e); }
     });
   });
+
+  // Add / edit / clear the comment on one of your own photos. Owner-only.
+  app.put('/api/me/photos/:id/caption', limitBy(lim.writes, userOrIp), requireUser(async (req, res) => {
+    const owned = await db.get('SELECT id FROM photos WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
+    if (!owned) return res.status(404).json({ error: 'Photo not found.' });
+    if (!req.body || typeof req.body !== 'object' || !('caption' in req.body)) return res.status(400).json({ error: 'Send a comment.' });
+    const cap = S.cleanPhotoCaption(req.body.caption);
+    if (cap.error) return res.status(400).json({ error: cap.error });
+    await db.run('UPDATE photos SET caption = ? WHERE id = ? AND user_id = ?', [cap.value, req.params.id, req.user.id]);
+    res.json({ photos: await photosOf(req.user.id) });
+  }));
 
   app.delete('/api/me/photos/:id', requireUser(async (req, res) => {
     const r = await db.run('DELETE FROM photos WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);

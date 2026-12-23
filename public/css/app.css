@@ -449,3 +449,31 @@ select.promptq { display: block; width: 100%; box-sizing: border-box; margin: 6p
 fieldset.lookingfor { border: 1px solid var(--line-strong); border-radius: 18px; padding: 6px 14px 14px; margin: 18px 0 4px; }
 fieldset.lookingfor legend { font-weight: 700; font-size: 1.05em; padding: 0 6px; color: var(--teal); }
 fieldset.lookingfor label:first-of-type { margin-top: 6px; }
+
+/* ---------- photo comments + vertical photo reel ---------- */
+.card .photo .photoreel { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; scroll-snap-type: y mandatory; scroll-behavior: smooth; touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; -ms-overflow-style: none; outline: none; }
+.card .photo .photoreel::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.card .photo .photoreel:focus-visible { box-shadow: inset 0 0 0 3px var(--yellow, #f5c542); }
+.card .photo .photoslide { position: relative; width: 100%; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; }
+.card .photo .photoslide img { width: 100%; height: 100%; object-fit: cover; object-position: center 30%; pointer-events: none; -webkit-user-drag: none; }
+.photocaption { position: absolute; left: 12px; right: 40px; bottom: 12px; display: flex; pointer-events: none; z-index: 2; }
+.photocaption span { display: inline-block; max-width: 100%; padding: 6px 12px; border-radius: 14px; background: rgba(15,23,42,.58); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); color: #fff; font-size: 13.5px; font-weight: 600; line-height: 1.35; text-shadow: 0 1px 2px rgba(0,0,0,.35); box-shadow: 0 1px 6px rgba(0,0,0,.18); overflow-wrap: anywhere; }
+/* vertical indicator: slim stacked pill segments on the right edge */
+.card .photo .vind { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 5px; z-index: 4; padding: 6px 3px; border-radius: 999px; background: rgba(15,23,42,.22); }
+.card .photo .vind button { width: 5px; height: 18px; padding: 0; border: 0; border-radius: 999px; background: rgba(255,255,255,.5); cursor: pointer; transition: background .2s, height .2s; position: relative; }
+.card .photo .vind button::after { content: ''; position: absolute; inset: -4px -9px; }
+.card .photo .vind button.on { background: #fff; height: 26px; }
+/* swipe up/down suggestion: translucent capsule with a gently bobbing dot */
+.card .photo .vhint { position: absolute; right: 26px; bottom: 14px; width: 16px; height: 38px; border-radius: 999px; background: rgba(15,23,42,.38); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); pointer-events: none; z-index: 3; transition: opacity .35s; }
+.card .photo .vhint i { position: absolute; left: 4px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: #fff; box-shadow: 0 0 4px rgba(0,0,0,.3); animation: vhintbob 2.2s ease-in-out infinite; }
+.card .photo .vhint.gone { opacity: 0; }
+@keyframes vhintbob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(20px); } }
+@media (prefers-reduced-motion: reduce) { .card .photo .vhint i { animation: none; top: 15px; } .card .photo .photoreel { scroll-behavior: auto; } }
+/* profile setup: comment field under each photo tile */
+.phcell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.phcap { display: flex; gap: 3px; align-items: stretch; }
+.phcapinput { flex: 1; min-width: 0; width: 100%; font: inherit; font-size: 12px; padding: 5px 7px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.phcapinput::placeholder { color: var(--muted); }
+.phcapinput:focus { outline: 2px solid var(--teal); outline-offset: 0; border-color: var(--teal); }
+.phcapsave { border: 0; border-radius: 9px; background: var(--teal); color: #fff; font: inherit; font-size: 11px; font-weight: 700; padding: 0 7px; cursor: pointer; }
+.phcapsave[hidden] { display: none; }

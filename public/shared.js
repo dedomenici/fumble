@@ -331,5 +331,15 @@
     return !!(u.display_name && u.birthdate && u.gender && photoCount > 0);
   }
 
-  return { ageFrom, locate, distanceKm, validateSignup, validateProfile, validatePrefs, parsePrefs, compatible, profileComplete, promptEntries, validatePrompts, MANDATORY_PROMPT, parseRelTypes, hasChildrenOf, prefChildrenOf, validateProfileExtras, validatePrefExtras, matchesExtras, cleanInterest, interestKey, parseInterests, validateInterests, hasInterest };
+  // Photo comments / captions: single line, trimmed, whitespace collapsed, max 140 characters.
+  const PHOTO_CAPTION_MAX = 140;
+  function cleanPhotoCaption(v) {
+    if (v == null) return { value: '' };
+    if (typeof v !== 'string') return { error: 'Photo comments must be text.' };
+    const t = v.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if ([...t].length > PHOTO_CAPTION_MAX) return { error: 'Photo comments can be up to ' + PHOTO_CAPTION_MAX + ' characters.' };
+    return { value: t };
+  }
+
+  return { cleanPhotoCaption, PHOTO_CAPTION_MAX, ageFrom, locate, distanceKm, validateSignup, validateProfile, validatePrefs, parsePrefs, compatible, profileComplete, promptEntries, validatePrompts, MANDATORY_PROMPT, parseRelTypes, hasChildrenOf, prefChildrenOf, validateProfileExtras, validatePrefExtras, matchesExtras, cleanInterest, interestKey, parseInterests, validateInterests, hasInterest };
 });

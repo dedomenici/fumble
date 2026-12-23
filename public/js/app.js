@@ -180,6 +180,7 @@
   // ---------- navigation ----------
   function go(v, arg) {
     stopPolling();
+    stopAllPhotoReels();
     view = v;
     if (v === 'discover') return renderDiscover();
     if (v === 'matches') return renderMatches();
@@ -208,17 +209,102 @@
   }
   function cardHtml(c, behind, preview) {
     const prompts = promptEntries(c.prompts).slice(0, 3).map(([k, v]) => '<div class="prompt"><div class="q">' + esc(promptLabel(k)) + '</div><div class="a">' + esc(v) + '</div></div>').join('');
-    const dots = c.photos.length > 1 ? '<div class="dots">' + c.photos.map((_, i) => '<i class="' + (i === 0 ? 'on' : '') + '"></i>').join('') + '</div>' : '';
+    const multi = c.photos.length > 1;
+    const slides = (c.photos.length ? c.photos : [{ url: photo(c), caption: '' }]).map((p, i) =>
+      '<div class="photoslide" data-i="' + i + '"><img src="' + esc(p.url) + '" alt="Photo ' + (i + 1) + ' of ' + Math.max(1, c.photos.length) + ' of ' + esc(c.displayName) + '" draggable="false" loading="' + (i ? 'lazy' : 'eager') + '">' +
+      (p.caption ? '<div class="photocaption"><span>' + esc(p.caption) + '</span></div>' : '') + '</div>').join('');
+    const reel = '<div class="photoreel' + (multi ? ' multi' : '') + '" data-count="' + c.photos.length + '"' + (multi ? ' tabindex="0" role="group" aria-label="Photos of ' + esc(c.displayName) + '. Scroll up or down to see more."' : '') + '>' + slides + '</div>';
+    const vind = multi ? '<div class="vind" aria-label="Photo position">' + c.photos.map((_, i) => '<button type="button" class="' + (i === 0 ? 'on' : '') + '" data-goto="' + i + '" aria-label="Show photo ' + (i + 1) + ' of ' + c.photos.length + '"' + (i === 0 ? ' aria-current="true"' : '') + '></button>').join('') + '</div>' : '';
+    const vhint = multi ? '<div class="vhint" aria-hidden="true"><i></i></div>' : '';
     const dist = c.distanceKm != null ? ' · ' + (c.distanceKm < 1 ? 'under 1' : c.distanceKm) + ' km away' : '';
     const lf = (c.lookingFor || []).length ? '<div class="meta">Looking for: ' + esc(c.lookingFor.map(lookingLabel).join(', ')) + '</div>' : '';
     return '<article class="card ' + (behind ? 'behind' : 'top') + '" data-id="' + c.id + '" aria-label="' + esc(c.displayName) + '">' +
-      '<div class="photo"><img src="' + esc(photo(c)) + '" alt="Photo of ' + esc(c.displayName) + '" data-idx="0">' + dots +
-      (c.photos.length > 1 && (!behind || preview) ? '<button class="tap prev" aria-label="Previous photo"></button><button class="tap next" aria-label="Next photo"></button>' : '') +
+      '<div class="photo">' + reel + vind + vhint +
       (behind || preview ? '' : '<button class="reportflag" type="button" data-report="' + c.id + '" aria-label="Report ' + esc(c.displayName) + '" title="Report"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg><span>Report</span></button>') +
       '<div class="stamp-like" aria-hidden="true">Hello</div><div class="stamp-pass" aria-hidden="true">Pass</div></div>' +
       '<div class="info"><div class="name">' + esc(c.displayName) + (c.age ? ' <small>' + c.age + '</small>' : '') + '</div>' +
       '<div class="meta">' + esc(c.city || '') + dist + '</div>' + lf + traitBadgesHtml(c) + (c.bio ? '<p class="bio">' + esc(c.bio) + '</p>' : '') + prompts + interestsHtml(c) + '</div></article>';
   }
+
+  // ---------- vertical photo reel (Discover cards, View profile preview, interest profile cards) ----------
+  // Photos scroll vertically inside the 3:4 frame (scroll-snap), so browsing photos never swipes the card.
+  // Multi-photo reels gently auto-scroll upwards, pausing ~1.4 s on each photo, until the viewer taps,
+  // scrolls, or picks a photo from the vertical indicator.
+  const photoReels = new Set();
+  const REEL_PAUSE_MS = 1400;
+  function stopAllPhotoReels() { [...photoReels].forEach(r => r.stop(false)); photoReels.clear(); }
+  function setupPhotoReel(card, { auto = true } = {}) {
+    if (!card) return null;
+    const reel = card.querySelector('.photoreel');
+    if (!reel) return null;
+    const slides = $$('.photoslide', reel);
+    const n = slides.length;
+    const dots = $$('.vind button', card);
+    const hint = card.querySelector('.vhint');
+    let timer = null, stopped = false, programmatic = false, progTimer = null, lastIdx = 0;
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const idxNow = () => Math.max(0, Math.min(n - 1, Math.round(reel.scrollTop / Math.max(1, reel.clientHeight))));
+    const paint = () => {
+      const i = idxNow(); lastIdx = i;
+      dots.forEach((d, k) => { d.classList.toggle('on', k === i); if (k === i) d.setAttribute('aria-current', 'true'); else d.removeAttribute('aria-current'); });
+      reel.dataset.idx = i;
+    };
+    const goTo = (i, smooth = true) => {
+      programmatic = true; clearTimeout(progTimer);
+      reel.scrollTo({ top: i * reel.clientHeight, behavior: smooth && !reduceMotion ? 'smooth' : 'auto' });
+      progTimer = setTimeout(() => { programmatic = false; paint(); }, smooth && !reduceMotion ? 700 : 50);
+    };
+    const ctl = {
+      stop(user) {
+        stopped = true; clearTimeout(timer); timer = null;
+        reel.classList.remove('autoplaying');
+        if (user && hint) hint.classList.add('gone');
+        if (user) reel.dataset.autoscroll = 'stopped';
+      },
+      get stopped() { return stopped; },
+    };
+    const alive = () => card.isConnected && reel.isConnected;
+    const schedule = () => {
+      clearTimeout(timer);
+      if (stopped || !auto || n < 2 || reduceMotion) return;
+      timer = setTimeout(() => {
+        if (stopped || !alive()) { ctl.stop(false); photoReels.delete(ctl); return; }
+        const i = idxNow();
+        goTo(i + 1 < n ? i + 1 : 0);
+        schedule();
+      }, REEL_PAUSE_MS + (idxNow() + 1 < n ? 0 : 0));
+    };
+    paint();
+    if (n < 2) return ctl;
+    photoReels.add(ctl);
+    reel.dataset.autoscroll = auto && !reduceMotion ? 'on' : 'off';
+    if (auto && !reduceMotion) reel.classList.add('autoplaying');
+    // Any viewer interaction stops auto-scroll for this card.
+    const userStop = () => ctl.stop(true);
+    reel.addEventListener('pointerdown', userStop, { passive: true });
+    reel.addEventListener('wheel', userStop, { passive: true });
+    reel.addEventListener('touchstart', userStop, { passive: true });
+    reel.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'PageDown' || e.key === 'PageUp') {
+        e.preventDefault(); userStop();
+        goTo(Math.max(0, Math.min(n - 1, idxNow() + (e.key === 'ArrowDown' || e.key === 'PageDown' ? 1 : -1))));
+      }
+    });
+    let scrollTick = null;
+    reel.addEventListener('scroll', () => {
+      if (!programmatic && !stopped) ctl.stop(true);
+      clearTimeout(scrollTick); scrollTick = setTimeout(paint, 60);
+      paint();
+    }, { passive: true });
+    dots.forEach((d, k) => {
+      d.addEventListener('pointerdown', e => e.stopPropagation());
+      d.addEventListener('click', e => { e.stopPropagation(); ctl.stop(true); goTo(k); });
+    });
+    // Start after the first pause, so the first photo is seen before anything moves.
+    schedule();
+    return ctl;
+  }
+
   // Interests: neat clickable bubbles at the bottom of a profile card. Tap one to see who else shares it.
   function interestsHtml(c) {
     const list = Array.isArray(c.interests) ? c.interests : [];
@@ -286,13 +372,7 @@
     o.addEventListener('click', e => { if (e.target === o) close(); });
     $('#ipclose', o).onclick = close;
     const card = $('.card', o);
-    const show = i => {
-      const img = card.querySelector('.photo img');
-      i = (i + c.photos.length) % c.photos.length;
-      img.dataset.idx = i; img.src = c.photos[i].url;
-      $$('.dots i', card).forEach((d, k) => d.classList.toggle('on', k === i));
-    };
-    $$('.tap', card).forEach(t => t.onclick = () => { if (c.photos.length > 1) show(Number(card.querySelector('.photo img').dataset.idx) + (t.classList.contains('next') ? 1 : -1)); });
+    setupPhotoReel(card, { auto: true });
     const refreshDiscover = () => { if (view === 'discover' && inDeck) { deck = deck.filter(x => x.id !== c.id); drawDeck(); } };
     if ($('#ipchat', o)) $('#ipchat', o).onclick = () => { close(); if (sheet) sheet.remove(); go('chat', c.matchId); };
     const swipeFrom = async dir => {
@@ -319,6 +399,7 @@
     openInterestSheet(b.dataset.interest);
   }, true);
   function drawDeck() {
+    stopAllPhotoReels();
     const wrap = $('#deckwrap');
     if (!wrap) return;
     const undoBtn = '<button class="round undo' + (canUndo ? '' : ' off') + '" id="btnundo" aria-label="Undo last swipe" title="Undo last swipe" aria-disabled="' + (!canUndo) + '"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>';
@@ -344,19 +425,33 @@
       flag.onclick = e => { e.stopPropagation(); openReportModal({ userId: deck[0].id, name: deck[0].displayName, context: 'profile' }); };
     }
     attachSwipe($('#deck .card.top'));
+    setupPhotoReel($('#deck .card.top'), { auto: true });
   }
   function attachSwipe(card) {
     if (!card) return;
     const c = deck[0];
     let sx = 0, sy = 0, dx = 0, dragging = false, moved = false, pid = null;
+    let axis = null, fromReel = false;
     card.addEventListener('pointerdown', e => {
       if (e.target.closest('.info') && e.target.closest('.info').scrollHeight > e.target.closest('.info').clientHeight) return;
+      // Touches that start on the vertical photo reel are decided by direction first (see pointermove),
+      // so scrolling photos up/down never drags the card sideways.
+      fromReel = !!(e.target.closest && e.target.closest('.photoreel.multi, .vind'));
+      axis = null;
       dragging = true; moved = false; pid = e.pointerId; sx = e.clientX; sy = e.clientY; dx = 0;
+      if (fromReel) return;
       card.setPointerCapture(pid); card.classList.add('dragging');
     });
     card.addEventListener('pointermove', e => {
       if (!dragging || e.pointerId !== pid) return;
       dx = e.clientX - sx; const dy = e.clientY - sy;
+      if (fromReel && !axis) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (Math.abs(dy) >= Math.abs(dx)) { axis = 'v'; dragging = false; dx = 0; return; } // vertical: scrolling photos
+        axis = 'h';
+        try { card.setPointerCapture(pid); } catch {}
+        card.classList.add('dragging');
+      }
       if (Math.abs(dx) > 6) moved = true;
       card.style.transform = 'translate(' + dx + 'px,' + dy * 0.25 + 'px) rotate(' + dx / 18 + 'deg)';
       card.querySelector('.stamp-like').style.opacity = Math.max(0, Math.min(1, dx / 90));
@@ -370,17 +465,6 @@
     };
     card.addEventListener('pointerup', end);
     card.addEventListener('pointercancel', end);
-    let sxTap = 0;
-    $$('.tap', card).forEach(t => t.addEventListener('pointerdown', ev => { sxTap = ev.clientX; }));
-    $$('.tap', card).forEach(t => t.addEventListener('click', ev => {
-      ev.stopPropagation();
-      if (Math.abs(ev.clientX - sxTap) > 6) return; // it was a swipe, not a tap
-      const img = card.querySelector('.photo img');
-      let i = Number(img.dataset.idx) + (t.classList.contains('next') ? 1 : -1);
-      i = (i + c.photos.length) % c.photos.length;
-      img.dataset.idx = i; img.src = c.photos[i].url;
-      $$('.dots i', card).forEach((d, k) => d.classList.toggle('on', k === i));
-    }));
   }
   document.addEventListener('keydown', e => {
     if (view !== 'discover' || !deck.length || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
@@ -700,14 +784,7 @@
     o.addEventListener('click', e => { if (e.target === o) close(); });
     $('#previewclose', o).onclick = close;
     const card = $('.card', o);
-    const show = i => {
-      const img = card.querySelector('.photo img');
-      i = (i + c.photos.length) % c.photos.length;
-      img.dataset.idx = i; img.src = c.photos[i].url;
-      $$('.dots i', card).forEach((d, k) => d.classList.toggle('on', k === i));
-    };
-    $$('.tap', card).forEach(t => t.onclick = () => { if (c.photos.length > 1) show(Number(card.querySelector('.photo img').dataset.idx) + (t.classList.contains('next') ? 1 : -1)); });
-    $$('.dots i', card).forEach((d, k) => { d.setAttribute('role', 'button'); d.setAttribute('aria-label', 'Photo ' + (k + 1)); d.onclick = () => show(k); });
+    setupPhotoReel(card, { auto: true });
 $('#previewclose', o).focus();
   }
 
@@ -935,7 +1012,7 @@ $('#previewclose', o).focus();
       '<h2 class="section-title">' + (onboarding ? 'Make yourself at home' : 'Your profile') + '</h2>' +
       (onboarding ? '<p class="hint">Add a photo and a few details, then set your preferences.</p>' : '') +
       '<div class="profilerow"><button type="button" class="btn small viewprofile" id="viewprofile"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg> View profile</button><span class="hint">See your card as others see it.</span></div>' +
-      '<h3 style="margin-top:14px">Photos</h3><p class="hint">Up to 5. The first one is your main photo. Use ‹ › to reorder, or Crop to re-frame.</p><div class="photos" id="photos"></div>' +
+      '<h3 style="margin-top:14px">Photos</h3><p class="hint">Up to 5. The first one is your main photo. Use ‹ › to reorder, or Crop to re-frame. Add a comment under any photo and it shows on that photo.</p><div class="photos" id="photos"></div>' +
       '<input type="file" id="photofile" accept="image/*" hidden>' +
       '<form id="profileform" novalidate>' +
       '<label for="pname">Display name</label><input id="pname" type="text" maxlength="40" value="' + esc(me.displayName) + '">' +
@@ -995,11 +1072,36 @@ $('#previewclose', o).focus();
   function drawPhotos() {
     const box = $('#photos'); if (!box) return;
     const ps = me.photos || [];
-    box.innerHTML = ps.map((p, i) => '<div class="ph" data-id="' + esc(p.id) + '"><img src="' + esc(p.url) + '" alt="Your photo ' + (i + 1) + '">' + (i === 0 ? '<span class="first">Main</span>' : '') +
+    box.innerHTML = ps.map((p, i) => '<div class="phcell"><div class="ph" data-id="' + esc(p.id) + '"><img src="' + esc(p.url) + '" alt="Your photo ' + (i + 1) + '">' + (i === 0 ? '<span class="first">Main</span>' : '') +
       '<button class="del" data-del="' + esc(p.id) + '" aria-label="Delete photo ' + (i + 1) + '">✕</button>' +
       '<button type="button" class="cropbtn" data-crop="' + esc(p.id) + '" aria-label="Crop photo ' + (i + 1) + '">Crop</button>' +
-      '<div class="ctrls"><button data-move="-1" aria-label="Move photo ' + (i + 1) + ' earlier" ' + (i === 0 ? 'disabled' : '') + '>‹</button><button data-move="1" aria-label="Move photo ' + (i + 1) + ' later" ' + (i === ps.length - 1 ? 'disabled' : '') + '>›</button></div></div>').join('') +
+      '<div class="ctrls"><button data-move="-1" aria-label="Move photo ' + (i + 1) + ' earlier" ' + (i === 0 ? 'disabled' : '') + '>‹</button><button data-move="1" aria-label="Move photo ' + (i + 1) + ' later" ' + (i === ps.length - 1 ? 'disabled' : '') + '>›</button></div></div>' +
+      '<div class="phcap"><input type="text" class="phcapinput" maxlength="140" data-cap="' + esc(p.id) + '" value="' + esc(p.caption || '') + '" placeholder="Add comment" aria-label="Comment for photo ' + (i + 1) + '" enterkeyhint="done" autocomplete="off"><button type="button" class="phcapsave" data-capsave="' + esc(p.id) + '" aria-label="Save comment for photo ' + (i + 1) + '" hidden>Save</button></div></div>').join('') +
       (ps.length < 5 ? '<button class="ph add" id="addphoto" aria-label="Add photos">+</button>' : '');
+    // Photo comments: save on Enter / Save / leaving the field, only when changed.
+    const saveCaption = async inp => {
+      const p = (me.photos || []).find(x => String(x.id) === String(inp.dataset.cap));
+      if (!p) return;
+      const v = inp.value;
+      const clean = SH.cleanPhotoCaption(v);
+      if (clean.error) { toast(clean.error); inp.focus(); return; }
+      if ((p.caption || '') === clean.value) { inp.value = clean.value; return; }
+      inp.disabled = true;
+      try {
+        const r = await api.setPhotoCaption(p.id, clean.value);
+        me.photos = r.photos; toast(clean.value ? 'Comment saved.' : 'Comment removed.');
+      } catch (e) { toast(e.message); }
+      inp.disabled = false;
+      drawPhotos();
+    };
+    $$('[data-cap]', box).forEach(inp => {
+      const btn = inp.parentNode.querySelector('[data-capsave]');
+      inp.addEventListener('input', () => { const p = (me.photos || []).find(x => String(x.id) === String(inp.dataset.cap)); btn.hidden = ((p && p.caption) || '') === inp.value.trim(); });
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+      inp.addEventListener('change', () => saveCaption(inp));
+      btn.addEventListener('pointerdown', e => e.preventDefault());
+      btn.onclick = () => saveCaption(inp);
+    });
     if ($('#addphoto')) $('#addphoto').onclick = () => $('#photofile').click();
     $$('[data-crop]', box).forEach(b => b.onclick = async () => {
       const p = (me.photos || []).find(x => String(x.id) === String(b.dataset.crop));

@@ -85,7 +85,7 @@ async function flow(browser, url, label, shots) {
   await page.waitForSelector('#cropmodal #cropsave');
   await page.click('#cropsave');
   await page.waitForFunction(() => document.querySelectorAll('#photos .ph[data-id]').length === 2);
-  await page.click('#photos .ph:nth-child(2) [data-move="-1"]');
+  await page.click('#photos .phcell:nth-child(2) [data-move="-1"]');
   await sleep(400);
   check('second photo uploaded and reordered', (await page.$$('#photos .ph[data-id]')).length === 2);
 
@@ -202,19 +202,108 @@ async function flow(browser, url, label, shots) {
   check('preview: no duplicate gender / looking-for bubbles (' + (pv2 && pv2.badges.join(', ')) + ')', !!pv2 && !pv2.badges.some(b => /^(Woman|Man|Non-binary)$/.test(b.trim()) || /^Looking for:/.test(b.trim())));
   check('preview: photo is 3:4 portrait (' + (pv2 && pv2.ratio.toFixed(3)) + ')', !!pv2 && Math.abs(pv2.ratio - 3 / 4) < 0.03);
   check('preview: modal shows own card (' + (pv && pv.name) + ') with bio, no Report / Pass / Like, Close button', !!pv && /^Casey/.test(pv.name) && pv.bio && !pv.report && !pv.actions && pv.close);
-  if (pv && pv.photos > 1) {
-    await page.click('#profilepreview .tap.next');
-    await sleep(200);
-    const src2 = await page.$eval('#profilepreview .photo img', el => el.getAttribute('src'));
-    const dot = await page.$eval('#profilepreview .dots i.on', el => [...el.parentNode.children].indexOf(el));
-    check('preview: tapping the right side flips to the next photo', src2 !== pv.src && dot === 1);
-    await page.click('#profilepreview .dots i');
-    await sleep(200);
-    check('preview: tapping a dot jumps back to that photo', (await page.$eval('#profilepreview .photo img', el => el.getAttribute('src'))) === pv.src);
-  }
   if (shots) await page.screenshot({ path: path.join(OUT, shots + '-preview.png') });
   if (pv) { await page.click('#previewclose'); await sleep(150); }
   check('preview: Close (×) closes the modal', !(await page.$('#profilepreview')));
+
+  // ---------- Photo comments + vertical photo reel ----------
+  await page.click('.nav button[data-view=profile]');
+  await page.waitForSelector('#photos .phcapinput');
+  const capInputs = await page.$$('#photos .phcapinput');
+  check('profile setup: a comment field under each photo (' + capInputs.length + ')', capInputs.length === 2);
+  const CAP1 = 'Sunday <market> stroll';
+  await capInputs[0].click();
+  await capInputs[0].type(CAP1);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(c => { const i = document.querySelector('#photos .phcapinput'); return i && !i.disabled && i.value === c; }, { timeout: 5000 }, CAP1).catch(() => {});
+  await sleep(500);
+  const savedCap = await page.$eval('#photos .phcapinput', el => el.value);
+  check('profile setup: photo comment saved (' + savedCap + ')', savedCap === CAP1);
+  if (shots) await page.screenshot({ path: path.join(OUT, shots + '-photo-comment.png'), fullPage: true });
+  await page.reload({ waitUntil: 'networkidle0' });
+  await page.waitForSelector('.nav');
+  await page.click('.nav button[data-view=profile]');
+  await page.waitForSelector('#photos .phcapinput');
+  check('profile setup: photo comment persists after reload', (await page.$eval('#photos .phcapinput', el => el.value)) === CAP1);
+
+  const reelState = sel => page.evaluate(sel => {
+    const card = document.querySelector(sel + ' .card.top') || document.querySelector(sel + ' .card'); if (!card) return null;
+    const reel = card.querySelector('.photoreel'); if (!reel) return null;
+    const cs = getComputedStyle(reel);
+    const hint = card.querySelector('.vhint');
+    return {
+      slides: reel.querySelectorAll('.photoslide').length, vind: card.querySelectorAll('.vind button').length, on: [...card.querySelectorAll('.vind button')].findIndex(b => b.classList.contains('on')),
+      hint: !!hint && !hint.classList.contains('gone') && getComputedStyle(hint).display !== 'none', hintAnim: hint ? getComputedStyle(hint.querySelector('i')).animationName : null,
+      snap: cs.scrollSnapType, oy: cs.overflowY, ta: cs.touchAction, sbw: cs.scrollbarWidth,
+      idx: Math.round(reel.scrollTop / Math.max(1, reel.clientHeight)), auto: reel.dataset.autoscroll, taps: card.querySelectorAll('.tap').length, hd: card.querySelectorAll('.dots').length,
+      captions: [...reel.querySelectorAll('.photocaption span')].map(e => e.textContent), rawHtml: /<market>|<b>/.test(reel.innerHTML),
+      ratio: (() => { const b = card.querySelector('.photo').getBoundingClientRect(); return b.width / b.height; })(),
+    };
+  }, sel);
+
+  await page.click('#viewprofile');
+  await page.waitForSelector('#profilepreview .photoreel');
+  await sleep(300);
+  let rs = await reelState('#profilepreview');
+  check('preview: vertical photo reel (' + rs.slides + ' slides, snap ' + rs.snap + ', overflow-y ' + rs.oy + ', touch-action ' + rs.ta + '), no old tap zones / horizontal dots', rs.slides === 2 && /mandatory/.test(rs.snap) && rs.oy === 'auto' && rs.ta === 'pan-y' && rs.taps === 0 && rs.hd === 0);
+  check('preview: 3:4 portrait frame kept (' + rs.ratio.toFixed(3) + ')', Math.abs(rs.ratio - 3 / 4) < 0.03);
+  check('preview: vertical indicator (' + rs.vind + ' segments) and swipe up/down suggestion dot (' + rs.hintAnim + ')', rs.vind === 2 && rs.hint && rs.hintAnim === 'vhintbob');
+  check('preview: saved photo comment shown on the photo, escaped (' + JSON.stringify(rs.captions) + ')', rs.captions.length === 1 && rs.captions[0] === CAP1 && !rs.rawHtml);
+  await sleep(2200);
+  const rs2 = await reelState('#profilepreview');
+  check('preview: auto-scroll moves up to the next photo by itself (photo ' + (rs2.idx + 1) + ', indicator ' + rs2.on + ')', rs.idx === 0 && rs2.idx === 1 && rs2.on === 1);
+  if (shots) await page.screenshot({ path: path.join(OUT, shots + '-reel-preview.png') });
+  const rb = await (await page.$('#profilepreview .photoreel')).boundingBox();
+  await page.touchscreen.tap(rb.x + rb.width / 2, rb.y + rb.height / 2);
+  await sleep(200);
+  const rs3 = await reelState('#profilepreview');
+  await sleep(3400);
+  const rs4 = await reelState('#profilepreview');
+  check('preview: tapping the photo stops auto-scroll (' + rs3.auto + ') and hides the suggestion dot', rs3.auto === 'stopped' && !rs3.hint && rs4.idx === rs3.idx);
+  await page.click('#profilepreview .vind button');
+  await sleep(900);
+  const rs5 = await reelState('#profilepreview');
+  check('preview: tapping the first indicator segment scrolls back to photo 1 (' + (rs5.idx + 1) + ')', rs5.idx === 0 && rs5.on === 0);
+  await page.click('#previewclose'); await sleep(200);
+
+  // Discover: find a multi-photo card and check vertical scrolling does not swipe the card
+  await page.click('.nav button[data-view=discover]');
+  await page.waitForSelector('.deck .card.top, .empty');
+  let found = null;
+  for (let k = 0; k < 12; k++) {
+    const st = await reelState('#deck');
+    if (st && st.slides > 1) { found = st; break; }
+    if (!(await page.$('#btnpass'))) break;
+    await page.click('#btnpass'); await sleep(600);
+  }
+  check('discover: found a multi-photo card' + (found ? ' with captions ' + JSON.stringify(found.captions) : ''), !!found);
+  if (found) {
+    check('discover: vertical indicator + suggestion dot on multi-photo card, auto-scroll on (' + found.auto + ')', found.vind === found.slides && found.hint && found.auto === 'on');
+    const beforeId = await page.$eval('.deck .card.top', el => el.dataset.id);
+    const pb = await (await page.$('.deck .card.top .photoreel')).boundingBox();
+    const x = pb.x + pb.width / 2, yb = pb.y + pb.height * 0.75, yt = pb.y + pb.height * 0.25;
+    // vertical touch drag (up) inside the photo reel
+    const cdp = await page.createCDPSession();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: yb }] });
+    for (let i = 1; i <= 8; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 6, y: yb - (yb - yt) * i / 8 }] }); await sleep(16); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(900);
+    const afterId = await page.$eval('.deck .card.top', el => el.dataset.id).catch(() => null);
+    const ds = await reelState('#deck');
+    check('discover: vertical swipe on photos does not pass/like the card (same card: ' + (afterId === beforeId) + '), photo now ' + (ds && ds.idx + 1) + ', auto-scroll ' + (ds && ds.auto), afterId === beforeId && ds && ds.auto === 'stopped' && !(await page.$('#matchoverlay')));
+    // mostly-horizontal drag starting on the photo still swipes the card
+    if (await page.$('#btnpass')) {
+      await page.mouse.move(x, pb.y + pb.height / 2); await page.mouse.down();
+      for (let i = 1; i <= 10; i++) await page.mouse.move(x - i * 18, pb.y + pb.height / 2 + i, { steps: 1 });
+      await page.mouse.up();
+      await sleep(800);
+      const id3 = await page.$eval('.deck .card.top', el => el.dataset.id).catch(() => null);
+      check('discover: horizontal swipe starting on the photo still passes', id3 !== beforeId);
+    }
+    if (shots) await page.screenshot({ path: path.join(OUT, shots + '-reel-discover.png') });
+  }
+  await page.click('.nav button[data-view=profile]');
+  await page.waitForSelector('#photos .ph[data-id]');
   // Re-crop an existing photo (Crop button) keeps its slot
   const idsBefore = await page.$$eval('#photos .ph[data-id]', els => els.map(e => e.dataset.id));
   const srcBefore = await page.$eval('#photos .ph[data-id] img', el => el.src);

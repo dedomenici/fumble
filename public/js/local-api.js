@@ -95,9 +95,11 @@
     return { added, refreshed };
   }
 
+  const demoCaptionFor = (u, i) => (u && u.demo_key && D.photoCaptions && D.photoCaptions[u.demo_key] && D.photoCaptions[u.demo_key][i]) || '';
   function demoPhotos(key, n) {
-    const arr = [{ id: uid(), url: 'demo/' + key + '.jpg' }];
-    if (n > 1) arr.push({ id: uid(), url: 'demo/' + key + '-2.jpg' });
+    const caps = (D.photoCaptions && D.photoCaptions[key]) || [];
+    const arr = [{ id: uid(), url: 'demo/' + key + '.jpg', caption: caps[0] || '' }];
+    if (n > 1) arr.push({ id: uid(), url: 'demo/' + key + '-2.jpg', caption: caps[1] || '' });
     return arr;
   }
   function mkUser(p, id, email, pwHash, isDemo) {
@@ -198,7 +200,7 @@
   }
   async function photosOf(u) {
     const out = [];
-    for (let i = 0; i < u.photos.length; i++) out.push({ id: u.photos[i].id, url: await photoUrl(u.photos[i]), position: i });
+    for (let i = 0; i < u.photos.length; i++) out.push({ id: u.photos[i].id, url: await photoUrl(u.photos[i]), position: i, caption: u.photos[i].caption != null ? u.photos[i].caption : demoCaptionFor(u, i) });
     return out;
   }
   async function publicProfile(u) {
@@ -302,8 +304,10 @@
       return { prefs: u.prefs, prefChildren: S.prefChildrenOf(u), prefRelationshipTypes: S.parseRelTypes(u.pref_relationship_types) };
     },
 
-    async uploadPhotos(files) {
+    async uploadPhotos(files, caption) {
       const u = me();
+      const cap = S.cleanPhotoCaption(caption);
+      if (cap.error) throw err(400, cap.error);
       if (!files.length) throw err(400, 'No photo received.');
       if (u.photos.length + files.length > 5) throw err(400, 'You can have up to 5 photos.');
       for (const f of files) {
@@ -311,7 +315,7 @@
         const blob = f.type === 'image/jpeg' && f.size <= 200 * 1024 ? f : await resizeImage(f);
         const key = uid();
         await idbOp('readwrite', st => st.put(blob, key));
-        u.photos.push({ id: key, blobKey: key });
+        u.photos.push({ id: key, blobKey: key, caption: cap.value });
       }
       save();
       return { photos: await photosOf(u) };
@@ -329,6 +333,16 @@
       const mine = u.photos.map(p => p.id);
       if (ids.length !== mine.length || !ids.every(id => mine.includes(id))) throw err(400, 'Photo order must list each of your photos once.');
       u.photos = ids.map(id => u.photos.find(p => p.id === id)); save();
+      return { photos: await photosOf(u) };
+    },
+    // Add / edit / clear the comment on one of your own photos.
+    async setPhotoCaption(id, caption) {
+      const u = me();
+      const p = u.photos.find(p => String(p.id) === String(id));
+      if (!p) throw err(404, 'Photo not found.');
+      const cap = S.cleanPhotoCaption(caption);
+      if (cap.error) throw err(400, cap.error);
+      p.caption = cap.value; save();
       return { photos: await photosOf(u) };
     },
     // Replace / re-crop one of your own photos in place: same id, same slot.
