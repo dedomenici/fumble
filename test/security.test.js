@@ -1,4 +1,4 @@
-// Security tests: headers, cookies, rate limiting, CSRF, upload validation, IDOR, data minimisation, sessions.
+// Security tests (run with the optional SITE_PASSWORD gate switched on, to keep its hardening covered): headers, cookies, rate limiting, CSRF, upload validation, IDOR, data minimisation, sessions.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { openDb } = require('../src/db');
@@ -9,7 +9,7 @@ const servers = [];
 async function start(opts = {}) {
   const db = await openDb({ file: ':memory:' });
   await seed(db);
-  const server = createApp(db, opts).listen(0);
+  const server = createApp(db, Object.assign({ sitePassword: 'intentionality', log: false }, opts)).listen(0);
   await new Promise(r => server.once('listening', r));
   servers.push(server);
   return { db, base: 'http://127.0.0.1:' + server.address().port };

@@ -1,4 +1,4 @@
-// Fumble UI: gate, welcome/auth, profile + photos, preferences, discover (swipe), matches and chat.
+// Fumble UI: optional gate, welcome/auth (invite code), invites, moderator messages, admin tools, profile + photos, preferences, discover (swipe), matches and chat.
 (function () {
   const O = window.FUMBLE_OPTIONS;
   const root = document.getElementById('app');
@@ -9,7 +9,8 @@
   let chatId = null;
   let deck = [];
   let pollTimer = null;
-  const state = { authTab: 'signup' };
+  const state = { authTab: 'signup', inviteCode: '', requireInvite: false, modThread: null };
+  try { const q = new URLSearchParams(location.search).get('invite'); if (q) { state.inviteCode = q.trim().slice(0, 64); state.authTab = 'signup'; } } catch {}
 
   // ---------- helpers ----------
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -34,7 +35,7 @@
   }
   function navHtml() {
     const item = (v, ico, label) => '<button data-view="' + v + '" ' + (view === v ? 'aria-current="page"' : '') + '><span class="ico" aria-hidden="true">' + ico + '</span>' + label + '</button>';
-    return '<nav class="nav" aria-label="Main">' + item('discover', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="3" width="13" height="18" rx="2" transform="rotate(8 12 12)"/><rect x="4" y="3" width="13" height="18" rx="2" fill="var(--card)"/></svg>', 'Discover') + item('matches', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>', 'Matches') + item('profile', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>', 'You') + '</nav>';
+    return '<nav class="nav' + (me && me.isAdmin ? ' nav-admin' : ' nav-4') + '" aria-label="Main">' + item('discover', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="3" width="13" height="18" rx="2" transform="rotate(8 12 12)"/><rect x="4" y="3" width="13" height="18" rx="2" fill="var(--card)"/></svg>', 'Discover') + item('matches', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>', 'Matches') + item('invites', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M3 12h18M12 8v13M12 8c-2-4-6-4-6-1.5S9 8 12 8zm0 0c2-4 6-4 6-1.5S15 8 12 8z"/></svg>', 'Invites') + (me && me.isAdmin ? item('mod', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>', 'Mod') : '') + item('profile', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>', 'You') + '</nav>';
   }
   function topBar(right = '') {
     return '<div class="top" style="padding-left:0;padding-right:0"><div class="logo">' + esc(B.name) + '</div>' + right + '</div>';
@@ -46,6 +47,7 @@
     window.FUMBLE_BRAND = B; document.title = B.name;
     api = await window.FumbleConnect();
     window.addEventListener('fumble:locked', () => renderGate());
+    try { const cfg = await api.siteConfig(); state.requireInvite = !!(cfg && cfg.requireInvite); } catch {}
     if (!(await api.gateStatus())) return renderGate();
     await afterGate();
   }
@@ -94,6 +96,9 @@
       '<label for="aemail">Email</label><input id="aemail" name="email" type="email" autocomplete="email">' +
       '<label for="apw">Password</label><input id="apw" name="password" type="password" autocomplete="' + (signup ? 'new-password' : 'current-password') + '">' +
       (signup ? '<div class="hint">At least 8 characters. Avoid common passwords.</div>' : '') +
+      (signup ? '<label for="ainvite">Invite code' + (state.requireInvite ? '' : ' <span class="hint">(optional)</span>') + '</label>' +
+        '<input id="ainvite" name="inviteCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="64" value="' + esc(state.inviteCode) + '" placeholder="e.g. ABCDE-FGHIJ">' +
+        (state.requireInvite ? '<div class="hint">' + esc(B.name) + ' is invite-only. Ask a member for an invite link.</div>' : '') : '') +
       (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') +
       '<div style="margin-top:18px"><button class="btn primary block" type="submit">' + (signup ? 'Start fumbling' : 'Log in') + '</button></div>' +
       '</form>' +
@@ -104,16 +109,20 @@
     $('#authform').onsubmit = e => {
       e.preventDefault();
       const f = e.target;
-      doAuth(signup ? 'signup' : 'login', { email: f.email.value, password: f.password.value, displayName: signup ? f.displayName.value : undefined });
+      const body = { email: f.email.value, password: f.password.value, displayName: signup ? f.displayName.value : undefined };
+      if (signup) { body.inviteCode = f.inviteCode.value; state.inviteCode = f.inviteCode.value; }
+      doAuth(signup ? 'signup' : 'login', body);
     };
   }
   async function doAuth(kind, body) {
     try {
       const r = kind === 'signup' ? await api.signup(body) : await api.login(body);
       me = r.user;
+      state.inviteCode = '';
+      try { if (new URLSearchParams(location.search).has('invite')) history.replaceState(null, '', location.pathname + location.hash); } catch {}
       if (kind === 'signup' || !me.profileComplete) { state.onboarding = true; view = 'profile'; } else view = 'discover';
       go(view);
-    } catch (e) { renderWelcome(e.message); state.authTab = kind; }
+    } catch (e) { state.authTab = kind; renderWelcome(e.message); }
   }
 
   // ---------- navigation ----------
@@ -123,6 +132,9 @@
     if (v === 'discover') return renderDiscover();
     if (v === 'matches') return renderMatches();
     if (v === 'profile') return renderProfile();
+    if (v === 'invites') return renderInvites();
+    if (v === 'mod') { if (!me || !me.isAdmin) return renderDiscover(); return state.modUser ? renderModUser(state.modUser) : renderMod(); }
+    if (v === 'modchat') return renderModChat();
     if (v === 'prefs') return renderPrefs();
     if (v === 'chat') { chatId = arg; return renderChat(arg); }
   }
@@ -257,12 +269,18 @@
     let data;
     try { data = await api.matches(); } catch (e) { toast(e.message); return; }
     const list = $('#matchlist');
-    if (!data.matches.length) { list.innerHTML = '<div class="empty"><h2>No matches yet</h2><p>When you and someone both say hello, they’ll show up here.</p><button class="btn primary" id="godisc">Start looking</button></div>'; $('#godisc').onclick = () => go('discover'); return; }
+    let mod = null;
+    try { mod = await api.modUnread(); } catch {}
+    const modHtml = mod && mod.hasThread ? '<button class="thread modthread" id="modthread"><div class="modavatar" aria-hidden="true">🛡️</div><div class="t-body"><div class="t-name">Moderator / ' + esc(B.name) + ' Team' + (mod.unread ? ' <span class="pill">' + mod.unread + ' new</span>' : '') + '</div>' +
+      '<div class="t-last">Messages from the ' + esc(B.name) + ' moderation team</div></div></button>' : '';
+    if (!data.matches.length) {
+      if (modHtml) { list.innerHTML = modHtml; $('#modthread').onclick = () => go('modchat'); return; } list.innerHTML = '<div class="empty"><h2>No matches yet</h2><p>When you and someone both say hello, they’ll show up here.</p><button class="btn primary" id="godisc">Start looking</button></div>'; $('#godisc').onclick = () => go('discover'); return; }
     const fresh = data.matches.filter(m => !m.lastMessage);
-    list.innerHTML = (fresh.length ? '<div class="matchrow">' + fresh.map(m => '<button data-id="' + m.id + '"><img src="' + esc(photo(m.user)) + '" alt=""><div>' + esc(m.user.displayName) + '</div></button>').join('') + '</div>' : '') +
+    list.innerHTML = modHtml + (fresh.length ? '<div class="matchrow">' + fresh.map(m => '<button data-id="' + m.id + '"><img src="' + esc(photo(m.user)) + '" alt=""><div>' + esc(m.user.displayName) + '</div></button>').join('') + '</div>' : '') +
       data.matches.map(m => '<button class="thread" data-id="' + m.id + '"><img src="' + esc(photo(m.user)) + '" alt=""><div class="t-body"><div class="t-name">' + esc(m.user.displayName) + '</div>' +
         '<div class="t-last">' + (m.lastMessage ? (m.lastMessage.mine ? 'You: ' : '') + esc(m.lastMessage.body) : 'Say hello 👋') + '</div></div></button>').join('');
     $$('[data-id]', list).forEach(b => b.onclick = () => go('chat', Number(b.dataset.id)));
+    if ($('#modthread')) $('#modthread').onclick = () => go('modchat');
   }
 
   // ---------- chat ----------
@@ -397,11 +415,10 @@
     return '<details class="settings"><summary>Settings</summary>' +
       '<p>Mode: ' + (api.mode === 'local' ? 'local preview (this browser only)' : 'live server') + '</p>' +
       (api.mode === 'local' ? '<p><button class="btn small ghost" id="resetlocal">Reset local preview data</button></p><p>Have a live server? Open this page with <code>?api=https://your-server</code> to connect to it.</p>' : '') +
-      '<p><button class="linkbtn" id="locksite">Lock the site again</button></p></details>';
+      '</details>';
   }
   function bindSettings() {
     if ($('#resetlocal')) $('#resetlocal').onclick = async () => { if (confirm('Reset the local preview? This clears accounts, swipes and chats saved in this browser.')) { await api.resetLocal(); me = null; renderWelcome(); } };
-    if ($('#locksite')) $('#locksite').onclick = async () => { await api.lock(); renderGate(); };
   }
 
   // ---------- preferences ----------
@@ -435,6 +452,175 @@
         state.onboarding = false;
         go('discover');
       } catch (err) { renderPrefs(err.message); }
+    };
+  }
+
+  // ---------- invites ----------
+  function inviteLink(code) {
+    const u = new URL(location.href);
+    u.search = ''; u.hash = '';
+    u.searchParams.set('invite', code);
+    return u.toString();
+  }
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; }
+    catch {
+      try { const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; }
+      catch { return false; }
+    }
+  }
+  const fmtDate = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }); };
+
+  async function renderInvites(msg) {
+    shell(topBar() + '<h2 class="section-title">Invites</h2><div id="invitesbox"><p class="hint">Loading…</p></div>', { nav: true });
+    let data;
+    try { data = await api.invites(); } catch (e) { if (e.status === 401) return renderWelcome('Please log in.'); toast(e.message); return; }
+    const box = $('#invitesbox'); if (!box) return;
+    const left = data.unlimited ? 'Unlimited invites' : data.remaining + ' of ' + data.quota + ' invites left';
+    const canCreate = data.unlimited || data.remaining > 0;
+    const unused = data.invites.filter(i => i.status === 'unused');
+    box.innerHTML = '<div class="panel"><div class="big-stat" id="inviteleft">' + esc(left) + '</div>' +
+      '<p class="hint">Invite people you think would like ' + esc(B.name) + '. They can invite others in turn.' + (data.invitedBy ? ' You joined via an invite from ' + esc(data.invitedBy) + '.' : '') + '</p>' +
+      '<button class="btn primary block" id="newinvite"' + (canCreate ? '' : ' disabled') + '>Create an invite link</button>' +
+      (canCreate ? '' : '<p class="hint">You’ve used all your invites. Revoking an unused invite gives it back.</p>') +
+      (msg ? '<div class="error" role="alert">' + esc(msg) + '</div>' : '') + '</div>' +
+      '<h3 style="margin-top:20px">Your invite links</h3>' +
+      (data.invites.length ? '<ul class="invitelist">' + data.invites.map(i => '<li class="invite ' + esc(i.status) + '"><div class="inv-main"><code class="inv-code">' + esc(i.code) + '</code>' +
+        '<span class="pill ' + esc(i.status) + '">' + (i.status === 'used' ? 'Joined: ' + esc(i.usedBy ? i.usedBy.displayName : 'someone') : i.status === 'revoked' ? 'Revoked' : 'Not used yet') + '</span></div>' +
+        '<div class="inv-link hint">' + esc(inviteLink(i.code)) + '</div>' +
+        (i.status === 'unused' ? '<div class="inv-actions"><button class="btn small" data-copy="' + esc(inviteLink(i.code)) + '">Copy link</button><button class="btn small ghost" data-revoke="' + i.id + '">Revoke</button></div>' : '') +
+        '</li>').join('') + '</ul>' : '<p class="hint">No invites yet. Create one to get a shareable link.</p>') +
+      '<h3 style="margin-top:20px">Who joined via your invites</h3>' +
+      (data.joined.length ? '<ul class="joinedlist">' + data.joined.map(j => '<li><b>' + esc(j.displayName) + '</b> <span class="hint">joined ' + esc(fmtDate(j.joinedAt)) + '</span></li>').join('') + '</ul>' : '<p class="hint">Nobody yet.</p>');
+    $('#newinvite').onclick = async () => {
+      try { const r = await api.createInvite(); const ok = await copyText(inviteLink(r.invite.code)); toast(ok ? 'Invite link copied.' : 'Invite created.'); renderInvites(); }
+      catch (e) { renderInvites(e.message); }
+    };
+    $$('[data-copy]', box).forEach(b => b.onclick = async () => { toast(await copyText(b.dataset.copy) ? 'Invite link copied.' : 'Could not copy. Long-press the link to copy it.'); });
+    $$('[data-revoke]', box).forEach(b => b.onclick = async () => {
+      if (!confirm('Revoke this invite? Its link will stop working.')) return;
+      try { await api.revokeInvite(b.dataset.revoke); toast('Invite revoked.'); renderInvites(); } catch (e) { toast(e.message); }
+    });
+  }
+
+  // ---------- moderator thread (user side) ----------
+  function chatShell(title, backView, sub) {
+    shell(topBar() + '<div class="chat-head"><button class="iconbtn" id="backmatches" aria-label="Back">‹</button><div class="modavatar small" aria-hidden="true">🛡️</div><div class="nm" id="chatname">' + esc(title) + (sub ? '<div class="hint">' + esc(sub) + '</div>' : '') + '</div></div><div class="msgs" id="msgs"></div>' +
+      '<form class="composer" id="composer"><label class="sr-only" for="msginput">Message</label><input id="msginput" type="text" maxlength="2000" placeholder="Write a reply…" autocomplete="off"><button class="btn primary" type="submit">Send</button></form>');
+    $('.main').style.paddingBottom = '90px';
+    $('#backmatches').onclick = () => { if (typeof backView === 'function') backView(); else go(backView); };
+  }
+  function modBubble(m, mineLabel) {
+    const el = document.createElement('div');
+    el.className = 'msg ' + (m.mine ? 'mine' : 'them') + (m.fromAdmin && !m.mine ? ' modmsg' : '');
+    el.innerHTML = (m.fromAdmin && !m.mine ? '<small class="modlabel">Moderator / ' + esc(B.name) + ' Team</small>' : '') + esc(m.body) + '<time>' + esc(timeLabel(m.createdAt)) + '</time>';
+    return el;
+  }
+  async function renderModChat() {
+    chatShell('Moderator / ' + B.name + ' Team', 'matches');
+    const draw = (msgs, reset) => {
+      const box = $('#msgs'); if (!box) return;
+      box.innerHTML = '';
+      if (!msgs.length) box.innerHTML = '<p class="hint" style="text-align:center">No messages from the team.</p>';
+      msgs.forEach(m => box.appendChild(modBubble(m, false)));
+      window.scrollTo(0, document.body.scrollHeight);
+    };
+    const load = async () => { try { const r = await api.modMessages(); if (view === 'modchat') draw(r.messages); } catch (e) { if (e.status === 401) renderWelcome('Please log in.'); } };
+    await load();
+    pollTimer = setInterval(() => { if (view === 'modchat') load(); }, 4000);
+    $('#composer').onsubmit = async e => {
+      e.preventDefault();
+      const input = $('#msginput'); const body = input.value.trim();
+      if (!body) return;
+      input.value = '';
+      try { await api.sendModMessage(body); await load(); } catch (err) { toast(err.message); input.value = body; }
+    };
+  }
+
+  // ---------- admin / mod ----------
+  async function renderMod() {
+    state.modUser = null;
+    shell(topBar() + '<h2 class="section-title">Moderation</h2>' +
+      '<div class="panel"><b>Invite codes</b><p class="hint">Make a fresh invite code to share with someone.</p><button class="btn" id="adminnewinvite">Generate invite code</button><div id="admininvitecode"></div></div>' +
+      '<label for="modsearch">Search users</label><input id="modsearch" type="search" placeholder="Name, email or city" value="' + esc(state.modQuery || '') + '">' +
+      '<div id="modlist"><p class="hint">Loading…</p></div>', { nav: true });
+    $('#adminnewinvite').onclick = async () => {
+      try {
+        const r = await api.adminCreateInvite();
+        const link = inviteLink(r.invite.code);
+        $('#admininvitecode').innerHTML = '<div class="invite unused" style="margin-top:10px"><code class="inv-code">' + esc(r.invite.code) + '</code><div class="inv-link hint">' + esc(link) + '</div><button class="btn small" id="admincopyinvite">Copy link</button></div>';
+        $('#admincopyinvite').onclick = async () => toast(await copyText(link) ? 'Invite link copied.' : 'Could not copy.');
+      } catch (e) { toast(e.message); }
+    };
+    const drawList = async () => {
+      let data;
+      try { data = await api.adminUsers(state.modQuery || ''); } catch (e) { if (e.status === 403) { toast('Admins only.'); return go('discover'); } toast(e.message); return; }
+      const list = $('#modlist'); if (!list) return;
+      list.innerHTML = '<p class="hint">' + data.users.length + ' of ' + data.total + ' users</p>' + data.users.map(u =>
+        '<button class="thread moduser" data-uid="' + u.id + '"><img src="' + esc(photo(u)) + '" alt=""><div class="t-body"><div class="t-name">' + esc(u.name || '(no name)') + (u.isAdmin ? ' <span class="pill">Admin</span>' : '') + (u.isDemo ? ' <span class="pill">Demo</span>' : '') + (u.modUnread ? ' <span class="pill">' + u.modUnread + ' reply</span>' : '') + '</div>' +
+        '<div class="t-last">' + esc(u.email) + '</div><div class="t-last hint">Invited by: ' + esc(u.invitedByName || '—') + ' · ' + u.matchCount + ' matches · ' + u.messageCount + ' messages</div></div></button>').join('');
+      $$('[data-uid]', list).forEach(b => b.onclick = () => { state.modUser = Number(b.dataset.uid); renderModUser(state.modUser); });
+    };
+    let t;
+    $('#modsearch').oninput = e => { state.modQuery = e.target.value; clearTimeout(t); t = setTimeout(drawList, 200); };
+    await drawList();
+  }
+
+  async function renderModUser(id) {
+    shell(topBar('<button class="iconbtn" id="backmod">‹ All users</button>') + '<div id="moddetail"><p class="hint">Loading…</p></div>', { nav: true });
+    $('#backmod').onclick = () => { state.modUser = null; renderMod(); };
+    let d;
+    try { d = await api.adminUser(id); } catch (e) { toast(e.message); state.modUser = null; return renderMod(); }
+    const u = d.user;
+    const box = $('#moddetail'); if (!box) return;
+    const prefs = u.preferences || {};
+    const prompts = Object.entries(u.prompts || {}).map(([k, v]) => '<div class="prompt"><div class="q">' + esc(promptLabel(k)) + '</div><div class="a">' + esc(v) + '</div></div>').join('');
+    box.innerHTML = '<h2 class="section-title">' + esc(u.name || '(no name)') + (u.isAdmin ? ' <span class="pill">Admin</span>' : '') + '</h2>' +
+      '<div class="photostrip">' + (u.photos.length ? u.photos.map(p => '<img src="' + esc(p.url) + '" alt="Photo of ' + esc(u.name) + '">').join('') : '<p class="hint">No photos.</p>') + '</div>' +
+      '<dl class="kv"><dt>Email</dt><dd>' + esc(u.email) + '</dd><dt>Age</dt><dd>' + esc(u.age == null ? '—' : u.age) + '</dd><dt>Location</dt><dd>' + esc(u.location || '—') + '</dd>' +
+      '<dt>Gender</dt><dd>' + esc(u.gender || '—') + '</dd><dt>Invited by</dt><dd>' + esc(u.invitedByName || '—') + '</dd><dt>Joined</dt><dd>' + esc(fmtDate(u.createdAt)) + '</dd>' +
+      '<dt>Matches</dt><dd>' + u.matchCount + '</dd><dt>Messages sent</dt><dd>' + u.messageCount + '</dd><dt>Invited</dt><dd>' + u.invitedCount + ' people</dd>' +
+      '<dt>Invites</dt><dd>' + (u.invitesUnlimited ? 'Unlimited (admin)' : esc(u.invitesRemaining) + ' of ' + esc(u.inviteQuota) + ' left') + '</dd><dt>Suspended</dt><dd>' + (u.suspended ? 'Yes' : 'No') + '</dd></dl>' +
+      (u.bio ? '<h3>Bio</h3><p>' + esc(u.bio) + '</p>' : '') + prompts +
+      '<h3>Preferences</h3><p class="hint">Interested in: ' + esc((prefs.interestedIn || []).join(', ') || '—') + ' · Ages ' + esc(prefs.ageMin) + '–' + esc(prefs.ageMax) + ' · Looking for: ' + esc((prefs.lookingFor || []).map(lookingLabel).join(', ') || '—') + '</p>' +
+      '<div class="panel" style="margin-top:16px"><b>Moderator messages</b><div class="msgs modpreview" id="modpreview"></div>' +
+      '<form id="modsend" class="composer inline"><label class="sr-only" for="modinput">Message to user</label><input id="modinput" type="text" maxlength="2000" placeholder="Message ' + esc(u.name) + ' as the ' + esc(B.name) + ' team…" autocomplete="off"><button class="btn primary" type="submit">Send</button></form></div>' +
+      '<div class="panel" style="margin-top:16px"><b>Invites</b>' +
+      (u.invitesUnlimited ? '' : '<div class="row"><label for="addinv">Give extra invites</label><input id="addinv" type="number" min="1" max="1000" value="5" style="width:90px"><button class="btn small" id="grantinv">Add</button></div>') +
+      '<button class="btn small" id="makecode">Create invite code for ' + esc(u.name) + '</button><div id="madecode"></div>' +
+      (d.invites.length ? '<ul class="invitelist">' + d.invites.map(i => '<li class="invite ' + esc(i.status) + '"><code class="inv-code">' + esc(i.code) + '</code> <span class="pill ' + esc(i.status) + '">' + esc(i.status) + (i.usedBy ? ': ' + esc(i.usedBy.displayName) : '') + '</span></li>').join('') + '</ul>' : '<p class="hint">No invite codes created.</p>') + '</div>' +
+      (u.id === me.id ? '' : '<div style="margin-top:20px"><button class="btn danger block" id="deluser">Delete this user</button></div>');
+
+    const drawMod = msgs => {
+      const p = $('#modpreview'); if (!p) return;
+      p.innerHTML = msgs.length ? '' : '<p class="hint">No moderator messages yet.</p>';
+      msgs.forEach(m => p.appendChild(modBubble(m, true)));
+    };
+    const loadMod = async () => { try { const r = await api.adminMessages(id); if (view === 'mod' && state.modUser === id) drawMod(r.messages); } catch {} };
+    await loadMod();
+    pollTimer = setInterval(() => { if (view === 'mod' && state.modUser === id) loadMod(); }, 4000);
+    $('#modsend').onsubmit = async e => {
+      e.preventDefault();
+      const input = $('#modinput'); const body = input.value.trim();
+      if (!body) return;
+      input.value = '';
+      try { await api.adminSendMessage(id, body); await loadMod(); } catch (err) { toast(err.message); input.value = body; }
+    };
+    if ($('#grantinv')) $('#grantinv').onclick = async () => {
+      const add = Number($('#addinv').value);
+      try { const r = await api.adminGrantInvites(id, { add }); toast('Added ' + add + ' invites. ' + r.user.invitesRemaining + ' left now.'); renderModUser(id); } catch (e) { toast(e.message); }
+    };
+    $('#makecode').onclick = async () => {
+      try {
+        const r = await api.adminGrantInvites(id, { createCode: true });
+        const link = inviteLink(r.invite.code);
+        $('#madecode').innerHTML = '<div class="hint" style="margin-top:8px">' + esc(link) + ' <button class="btn small" id="copymade">Copy link</button></div>';
+        $('#copymade').onclick = async () => toast(await copyText(link) ? 'Invite link copied.' : 'Could not copy.');
+      } catch (e) { toast(e.message); }
+    };
+    if ($('#deluser')) $('#deluser').onclick = async () => {
+      if (!confirm('Delete ' + (u.name || u.email) + '? This removes their profile, photos, matches and messages. This cannot be undone.')) return;
+      try { await api.adminDeleteUser(id); toast('User deleted.'); state.modUser = null; renderMod(); } catch (e) { toast(e.message); }
     };
   }
 

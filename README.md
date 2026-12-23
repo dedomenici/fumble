@@ -5,17 +5,18 @@ Dating for people who are done with the big apps. A warm, human dating app: real
 **Preview (GitHub Pages):** https://dedomenici.github.io/fumble/ runs in *local preview mode*: everything works inside your browser, saved only on your device.
 **Live server:** run it yourself with \`npm start\`, or deploy to Render (below) for real multi-user dating. A banner at the top always says which mode you're in.
 
-The site is behind a password gate.
+Sign-up is invite-only on the live server (production). There is no site-wide password unless `SITE_PASSWORD` is set.
 
 ## Try it
 
-1. Enter the site password.
-2. **Log in as the demo user** (or use \`demo@fumble.app\` / \`fumble123\`). Maya and Jonah have already liked the demo user, so liking them back is an instant match. Priya and Sam are already matches with chats.
-3. Or **create an account**: Maya and Jonah will already like you, and Priya is a match who says hello, so matching and chat can be tried straight away.
+1. **Log in as the demo user** (or use \`demo@fumble.app\` / \`fumble123\`). Maya and Jonah have already liked the demo user, so liking them back is an instant match. Priya and Sam are already matches with chats.
+2. Or **create an account** (on the live server you need an invite code, or open an invite link like `/?invite=CODE`): Maya and Jonah will already like you, and Priya is a match who says hello, so matching and chat can be tried straight away.
 
 ## Features
 
-- **Site password gate** before anything else (server-checked cookie on the Node server; SHA-256 check in the browser for the static preview).
+- **Invites:** invite-only sign-up in production. Each member gets a quota of invites (default 5, `DEFAULT_INVITE_QUOTA`), creates shareable links (`/?invite=CODE`) in the **Invites** tab, can revoke unused ones, and sees who joined. Admins have unlimited invites.
+- **Moderation:** accounts listed in `ADMIN_EMAIL` (or signed up with the one-time founder code) get a **Mod** tab: searchable directory of all users with full profile, photos, email, inviter and stats; direct moderator messages to any user (shown to them in Matches as "Moderator / Fumble Team", and they can reply); invite quota controls and invite code generator; delete user.
+- **Optional site password gate:** off by default. Set `SITE_PASSWORD` to turn it on (server-checked cookie).
 - **Accounts:** sign up, log in, log out. Passwords hashed with \`crypto.scrypt\`; sessions in an httpOnly cookie (or a bearer token for cross-site use).
 - **Photos:** upload up to 5 profile photos (multipart on the server, stored in the database with EXIF/GPS metadata stripped), with preview, delete and reorder. Photos are compressed in the browser before upload to low-res JPEG (max ~800 px, ~80–120 KB or less) to keep storage and bandwidth tiny.
 - **Profile:** display name, date of birth, gender, city, bio, and five grounded prompts ("What I'm done with on dating apps", "A good Sunday, for me, looks like", …).
@@ -45,31 +46,38 @@ Demo profiles are seeded automatically on first start. \`npm run seed -- --force
 
 - **Passwords:** `crypto.scrypt` (N=32768, r=8, p=1) with a random 16-byte salt per user. Sign-up needs 8+ characters and rejects common passwords and passwords containing the email.
 - **Sessions:** 32-byte random tokens in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` in production). Only the SHA-256 hash of each token is stored. Sessions expire, are rotated on login and deleted on logout.
-- **Site gate:** the password and gate token are compared in constant time.
-- **Rate limits** (HTTP 429 with `Retry-After`): site password 20 per IP / 15 min, login 20 per IP / 15 min, sign-up 15 per IP / hour, photo uploads 40 per user / 15 min, messages 40 per user / minute, swipes 120 per user / minute. Tune with `RATE_LIMIT_*` env vars.
+- **Site gate (only if `SITE_PASSWORD` is set):** the password and gate token are compared in constant time.
+- **Admin API:** every `/api/admin/*` route requires a logged-in admin (401 logged out, 403 otherwise). Admin responses never include password hashes or session tokens.
+- **Rate limits** (HTTP 429 with `Retry-After`): site password 20 per IP / 15 min, login 20 per IP / 15 min, sign-up 15 per IP / hour, photo uploads 40 per user / 15 min, messages 40 per user / minute, swipes 120 per user / minute, invite creation 20 per user / hour, moderator replies 20 per user / minute, admin writes 60 per admin / minute. Tune with `RATE_LIMIT_*` env vars.
 - **CSRF:** state-changing `/api` requests must come from the same host or an allowed origin (`CORS_ORIGINS`).
 - **Uploads:** only real JPEG, PNG or WebP files are accepted (checked by magic bytes and structure). Metadata including GPS is stripped, files are limited to 3 MB, and responses carry `nosniff`.
 - **Headers:** Content-Security-Policy (no inline scripts), `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, and HSTS in production.
 - **Access control:** profiles, photos and preferences can only be changed by their owner. Chats can only be read or written by the two people in the match. Other people's email, birthdate and preferences are never sent.
 - Tests: `test/security.test.js` (run with `npm test`).
 
+## Admins and invites
+
+- `ADMIN_EMAIL`: one email or a comma-separated list. Anyone signing up or logging in with one of these emails becomes an admin, and can sign up without an invite.
+- `FOUNDER_INVITE_CODE`: optional one-time code that creates an admin account. If it is not set and there is no admin yet, the server generates a founder code and prints it in its logs (on Render: the service Logs tab).
+- `REQUIRE_INVITE`: `true`/`false`. Defaults to `true` when `NODE_ENV=production`, otherwise `false`.
+- `DEFAULT_INVITE_QUOTA`: invites each new regular user gets (default 5).
+
 ## Rebranding
 
 Name, tagline, hero line and match message live in one file: [\`public/brand.json\`](public/brand.json).
 
-To change the site password, set \`SITE_PASSWORD\` on the server, and for the static preview put the new password's SHA-256 hex digest in \`gateHash\` in the same file (\`printf %s 'newpassword' | sha256sum\`). Note that a client-side check on static hosting only keeps casual visitors out.
 
 ## Code layout
 
 \`\`\`
 server.js              starts the server, seeds demo data on first run
-src/app.js             Express routes: gate, auth, profile, photos, preferences, discover, swipes, matches, chat
+src/app.js             Express routes: optional gate, auth, invites, profile, photos, preferences, discover, swipes, matches, chat, moderator messages, admin
 src/db.js              SQLite (sql.js) locally, Turso/libSQL when configured; migrations
 src/auth.js            scrypt password hashing, session tokens
 src/images.js          image type checks + metadata stripping
 src/seed.js            demo profiles and starter likes/matches
 public/                the frontend (also what GitHub Pages serves)
-  brand.json           name, tagline, API URL, gate hash
+  brand.json           name, tagline, API URL
   options.js           genders, looking-for options, prompts, city coordinates
   shared.js            validation + matching rules shared by server and local preview
   js/api.js            picks live server or local preview; live API client
@@ -82,7 +90,7 @@ test/mobile-smoke.js   headless-browser mobile smoke test (390×844)
 ## Tests
 
 \`\`\`bash
-npm test               # API tests: gate, auth, profile, photos, preferences, swipes, matches, chat
+npm test               # API + security tests: auth, invites, admin/mod, profile, photos, preferences, swipes, matches, chat
 npm start &            # then, in another terminal:
 npm run test:mobile    # mobile smoke test of the live server
 BASE=http://localhost:3000 STATIC=http://localhost:8080 npm run test:mobile   # also the static local preview

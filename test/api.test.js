@@ -9,7 +9,7 @@ let server, base, db;
 before(async () => {
   db = await openDb({ file: ':memory:' });
   await seed(db);
-  server = createApp(db).listen(0);
+  server = createApp(db, { log: false }).listen(0);
   await new Promise(r => server.once('listening', r));
   base = 'http://127.0.0.1:' + server.address().port;
 });
@@ -33,7 +33,8 @@ function client() {
     return { status: res.status, data, type, jar };
   };
 }
-async function unlocked() { const c = client(); const r = await c('POST', '/api/gate', { password: 'intentionality' }); assert.equal(r.status, 200); return c; }
+// The site password gate is off by default now; kept as a helper so tests read the same.
+async function unlocked() { return client(); }
 async function signup(c, email, name = 'Test Person') {
   const r = await c('POST', '/api/auth/signup', { email, password: 'Purple-Kettle-42', displayName: name });
   assert.equal(r.status, 201, JSON.stringify(r.data));
@@ -41,31 +42,33 @@ async function signup(c, email, name = 'Test Person') {
 }
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhAhU0Yb8/5tJwBiRk6DL6juaAAAAHgAAAABJRU5ErkJggg==', 'base64');
 
-test('site gate blocks the API until the password is entered', async () => {
+test('no site password gate by default: visitors reach the API and login directly', async () => {
   const c = client();
   assert.equal((await c('GET', '/api/health')).status, 200);
-  assert.equal((await c('GET', '/api/me')).status, 401);
-  assert.equal((await c('POST', '/api/auth/login', { email: 'demo@fumble.app', password: 'fumble123' })).status, 401);
-  const bad = await c('POST', '/api/gate', { password: 'nope' });
-  assert.equal(bad.status, 401);
-  assert.equal((await c('GET', '/api/gate')).data.unlocked, false);
-  const ok = await c('POST', '/api/gate', { password: 'intentionality' });
-  assert.equal(ok.status, 200);
-  assert.ok(ok.jar.fumble_gate);
-  assert.equal((await c('GET', '/api/gate')).data.unlocked, true);
-  // header form of the gate token (for cross-site GitHub Pages use)
-  const h = await fetch(base + '/api/me', { headers: { 'x-site-gate': ok.data.gateToken } });
-  assert.equal(h.status, 401); // gate passed, but not logged in
-  assert.equal((await h.json()).error, 'Please log in.');
+  assert.equal((await c('GET', '/api/health')).data.gated, false);
+  const g = await c('GET', '/api/gate');
+  assert.equal(g.data.unlocked, true);
+  assert.equal(g.data.gated, false);
+  const me = await c('GET', '/api/me');
+  assert.equal(me.status, 401);
+  assert.equal(me.data.error, 'Please log in.'); // not site_locked
+  const li = await c('POST', '/api/auth/login', { email: 'demo@fumble.app', password: 'fumble123' });
+  assert.equal(li.status, 200);
+  const page = await fetch(base + '/');
+  assert.equal(page.status, 200);
+  const brand = await (await fetch(base + '/brand.json')).json();
+  assert.equal(brand.gateHash, undefined);
 });
 
-test('SITE_PASSWORD env overrides the default gate password', async () => {
+test('SITE_PASSWORD is opt-in: when set, the gate still protects the API', async () => {
   const d = await openDb({ file: ':memory:' });
-  const s = createApp(d, { sitePassword: 'other-secret', gateToken: 'tok' }).listen(0);
+  const s = createApp(d, { sitePassword: 'other-secret', log: false }).listen(0);
   await new Promise(r => s.once('listening', r));
-  const u = 'http://127.0.0.1:' + s.address().port + '/api/gate';
-  assert.equal((await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'intentionality' }) })).status, 401);
-  assert.equal((await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'other-secret' }) })).status, 200);
+  const u = 'http://127.0.0.1:' + s.address().port;
+  assert.equal((await fetch(u + '/api/me')).status, 401);
+  assert.equal((await (await fetch(u + '/api/me')).json()).error, 'site_locked');
+  assert.equal((await fetch(u + '/api/gate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'intentionality' }) })).status, 401);
+  assert.equal((await fetch(u + '/api/gate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'other-secret' }) })).status, 200);
   s.close();
 });
 
@@ -106,7 +109,7 @@ test('profile editing and validation', async () => {
   assert.equal((await c('PUT', '/api/me/profile', { displayName: '' })).status, 400);
 });
 
-test('photo upload (multipart), reorder, delete, and serving behind the gate', async () => {
+test('photo upload (multipart), reorder, delete, and serving', async () => {
   const c = await unlocked();
   await signup(c, 'photos@example.com');
   const fd = new FormData();
@@ -119,8 +122,8 @@ test('photo upload (multipart), reorder, delete, and serving behind the gate', a
   const img = await c('GET', '/api/photos/' + p1);
   assert.equal(img.status, 200);
   assert.equal(img.type, 'image/png');
-  const locked = client();
-  assert.equal((await locked('GET', '/api/photos/' + p1)).status, 401);
+  const anon = client();
+  assert.equal((await anon('GET', '/api/photos/' + p1)).status, 200); // no site gate by default
   const re = await c('PUT', '/api/me/photos/order', { ids: [p2, p1] });
   assert.deepEqual(re.data.photos.map(p => p.id), [p2, p1]);
   assert.equal((await c('PUT', '/api/me/photos/order', { ids: [p1] })).status, 400);

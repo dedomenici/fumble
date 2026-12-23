@@ -53,9 +53,10 @@
       mode: 'live', base, crossSite,
       async init() {},
       async gateStatus() {
-        try { const r = await fetch(url('/api/gate'), { credentials: 'include', headers: ls.get('fumble.gateToken') ? { 'X-Site-Gate': ls.get('fumble.gateToken') } : {} }); return (await r.json()).unlocked; }
-        catch { return false; }
+        try { const r = await fetch(url('/api/gate'), { credentials: 'include', headers: ls.get('fumble.gateToken') ? { 'X-Site-Gate': ls.get('fumble.gateToken') } : {} }); return (await r.json()).unlocked !== false; }
+        catch { return true; }
       },
+      async siteConfig() { try { return await req('GET', '/api/config'); } catch { return { requireInvite: false }; } },
       async unlock(password) {
         const r = await req('POST', '/api/gate', { password });
         if (r.gateToken) ls.set('fumble.gateToken', r.gateToken);
@@ -78,6 +79,19 @@
       matches: () => req('GET', '/api/matches').then(fixPhotos),
       messages: (id, after = 0) => req('GET', '/api/matches/' + id + '/messages?after=' + after).then(fixPhotos),
       sendMessage: (id, body) => req('POST', '/api/matches/' + id + '/messages', { body }),
+      invites: () => req('GET', '/api/invites'),
+      createInvite: () => req('POST', '/api/invites', {}),
+      revokeInvite: id => req('DELETE', '/api/invites/' + encodeURIComponent(id)),
+      modMessages: () => req('GET', '/api/mod-messages'),
+      modUnread: () => req('GET', '/api/mod-messages/unread'),
+      sendModMessage: body => req('POST', '/api/mod-messages', { body }),
+      adminUsers: q => req('GET', '/api/admin/users' + (q ? '?q=' + encodeURIComponent(q) : '')).then(fixPhotos),
+      adminUser: id => req('GET', '/api/admin/users/' + encodeURIComponent(id)).then(fixPhotos),
+      adminGrantInvites: (id, body) => req('POST', '/api/admin/users/' + encodeURIComponent(id) + '/invites', body || {}),
+      adminCreateInvite: () => req('POST', '/api/admin/invites', {}),
+      adminDeleteUser: id => req('DELETE', '/api/admin/users/' + encodeURIComponent(id)),
+      adminMessages: id => req('GET', '/api/admin/messages/' + encodeURIComponent(id)),
+      adminSendMessage: (id, body) => req('POST', '/api/admin/messages/' + encodeURIComponent(id), { body }),
     };
   }
 
@@ -85,15 +99,9 @@
     const L = window.FumbleLocal;
     return Object.assign(Object.create(L), {
       mode: 'local',
-      async gateStatus() { return ls.get('fumble.gate.local') === '1'; },
-      async unlock(password) {
-        const want = (window.FUMBLE_BRAND && window.FUMBLE_BRAND.gateHash) || '';
-        const got = await sha256(password);
-        const ok = got ? got === want : password === 'intentionality';
-        if (!ok) throw Object.assign(new Error('That password is not right. Try again.'), { status: 401 });
-        ls.set('fumble.gate.local', '1');
-        return true;
-      },
+      // The static preview has no site password gate.
+      async gateStatus() { return true; },
+      async siteConfig() { return { requireInvite: false, gated: false }; },
       async lock() { ls.set('fumble.gate.local', null); },
     });
   }

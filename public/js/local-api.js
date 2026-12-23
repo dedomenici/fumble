@@ -47,6 +47,13 @@
   let db = null;
   function load() { try { db = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { db = null; } }
   function save() { localStorage.setItem(KEY, JSON.stringify(db)); }
+  // Older preview data (before invites) gets the new collections.
+  function upgrade() {
+    if (!db) return;
+    db.invites = db.invites || []; db.modMessages = db.modMessages || [];
+    db.nextInvite = db.nextInvite || 1; db.nextMod = db.nextMod || 1;
+    for (const u of db.users) { if (u.invite_quota == null) u.invite_quota = 5; if (u.is_admin == null) u.is_admin = 0; if (u.invited_by_user_id == null) u.invited_by_user_id = null; }
+  }
 
   function demoPhotos(key, n) {
     const arr = [{ id: uid(), url: 'demo/' + key + '.jpg' }];
@@ -58,7 +65,7 @@
     return {
       id, email, password_hash: pwHash, is_demo: isDemo ? 1 : 0, demo_key: p.key || null,
       display_name: p.name || '', birthdate: p.birthdate || null, gender: p.gender || null, city: p.city || '',
-      lat: ll ? ll[0] : null, lng: ll ? ll[1] : null, bio: p.bio || '', prompts: p.prompts || {}, prefs: p.prefs || {},
+      lat: ll ? ll[0] : null, lng: ll ? ll[1] : null, bio: p.bio || '',       prompts: p.prompts || {}, prefs: p.prefs || {}, invite_quota: 5, is_admin: 0, invited_by_user_id: null,
       photos: p.key ? demoPhotos(p.key, p.photos || 1) : [], created_at: now(),
     };
   }
@@ -77,8 +84,9 @@
 
   async function seed() {
     const pw = await hashPw(D.password);
-    db = { users: [], swipes: [], matches: [], messages: [], nextUser: 1, nextMatch: 1, nextMsg: 1, session: null };
+    db = { users: [], swipes: [], matches: [], messages: [], invites: [], modMessages: [], nextUser: 1, nextMatch: 1, nextMsg: 1, nextInvite: 1, nextMod: 1, session: null };
     const robin = mkUser(D.viewer, db.nextUser++, D.viewer.email, pw, true);
+    robin.is_admin = 1; // the demo login can try the Mod tab in the preview
     db.users.push(robin);
     const ids = {};
     for (const p of D.profiles) { const u = mkUser(p, db.nextUser++, p.key + '@demo.fumble.app', pw, true); db.users.push(u); ids[p.key] = u.id; }
@@ -121,7 +129,7 @@
       prompts: clone(u.prompts || {}), lookingFor: S.parsePrefs(u.prefs).lookingFor, photos: await photosOf(u) };
   }
   async function meProfile(u) {
-    return Object.assign(await publicProfile(u), { email: u.email, birthdate: u.birthdate, prefs: S.parsePrefs(u.prefs), profileComplete: S.profileComplete(u, u.photos.length) });
+    return Object.assign(await publicProfile(u), { email: u.email, birthdate: u.birthdate, prefs: S.parsePrefs(u.prefs), profileComplete: S.profileComplete(u, u.photos.length), isAdmin: !!u.is_admin });
   }
   const prefsRow = u => Object.assign({}, u, { prefs: JSON.stringify(u.prefs || {}) });
 
@@ -140,17 +148,24 @@
   const api = {
     mode: 'local',
     base: '',
-    async init() { load(); if (!db) await seed(); },
+    async init() { load(); if (!db) await seed(); upgrade(); save(); },
     async resetLocal() {
       try { await idbOp('readwrite', st => st.clear()); } catch {}
       localStorage.removeItem(KEY); db = null; await seed();
     },
 
-    async signup({ email, password, displayName }) {
+    async signup({ email, password, displayName, inviteCode }) {
       const v = S.validateSignup({ email, password, displayName });
       if (v.error) throw err(400, v.error);
       if (db.users.some(u => u.email === v.value.email)) throw err(409, 'There is already an account with that email. Try logging in.');
       const u = mkUser({ name: v.value.displayName }, db.nextUser++, v.value.email, await hashPw(v.value.password), false);
+      // Preview is not invite-only, but a valid invite code is still recorded.
+      const norm = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (norm(inviteCode)) {
+        const inv = db.invites.find(i => norm(i.code) === norm(inviteCode));
+        if (!inv || inv.used_at || inv.revoked_at) throw err(403, 'That invite code is not valid. It may have been used or revoked.');
+        inv.used_at = now(); inv.used_by_user_id = u.id; u.invited_by_user_id = inv.created_by_user_id;
+      }
       db.users.push(u); welcomeNewUser(u.id); db.session = u.id; save();
       return { user: await meProfile(u) };
     },
@@ -294,6 +309,167 @@
       }
       save();
       return { message: { id: msg.id, body, mine: true, createdAt: msg.at } };
+    },
+
+    // ---- invites (preview) ----
+    _inviteView(i) {
+      const usedBy = i.used_by_user_id ? userById(i.used_by_user_id) : null;
+      return { id: i.id, code: i.code, status: i.revoked_at ? 'revoked' : i.used_at ? 'used' : 'unused', createdAt: i.created_at, usedAt: i.used_at || null, revokedAt: i.revoked_at || null,
+        usedBy: usedBy ? { id: usedBy.id, displayName: usedBy.display_name } : null };
+    },
+    _inviteStats(u) {
+      const rows = db.invites.filter(i => i.created_by_user_id === u.id).sort((a, b) => b.id - a.id);
+      const active = rows.filter(i => !i.revoked_at).length;
+      const quota = u.is_admin ? null : (u.invite_quota == null ? 5 : u.invite_quota);
+      return { rows, quota, remaining: quota == null ? null : Math.max(0, quota - active) };
+    },
+    _newCode() {
+      const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const b = crypto.getRandomValues(new Uint8Array(10));
+      const s = [...b].map(x => A[x % A.length]).join('');
+      return s.slice(0, 5) + '-' + s.slice(5);
+    },
+    async invites() {
+      const u = me();
+      const st = this._inviteStats(u);
+      const out = st.rows.map(i => this._inviteView(i));
+      const inviter = u.invited_by_user_id ? userById(u.invited_by_user_id) : null;
+      return { unlimited: !!u.is_admin, quota: st.quota, remaining: st.remaining, invites: out,
+        joined: out.filter(i => i.status === 'used' && i.usedBy).map(i => Object.assign({ inviteId: i.id, joinedAt: i.usedAt }, i.usedBy)),
+        invitedBy: inviter ? inviter.display_name : null };
+    },
+    async createInvite() {
+      const u = me();
+      const st = this._inviteStats(u);
+      if (!u.is_admin && st.remaining <= 0) throw err(403, 'You have used all your invites. Ask the Fumble team if you need more.');
+      const i = { id: db.nextInvite++, code: this._newCode(), created_by_user_id: u.id, used_by_user_id: null, created_at: now(), used_at: null, revoked_at: null };
+      db.invites.push(i); save();
+      const st2 = this._inviteStats(u);
+      return { invite: this._inviteView(i), unlimited: !!u.is_admin, quota: st2.quota, remaining: st2.remaining };
+    },
+    async revokeInvite(id) {
+      const u = me();
+      const i = db.invites.find(i => i.id === Number(id) && i.created_by_user_id === u.id);
+      if (!i) throw err(404, 'Invite not found.');
+      if (i.used_at) throw err(400, 'That invite has already been used, so it cannot be revoked.');
+      i.revoked_at = i.revoked_at || now(); save();
+      const st = this._inviteStats(u);
+      return { ok: true, unlimited: !!u.is_admin, quota: st.quota, remaining: st.remaining };
+    },
+
+    // ---- moderator messages (preview) ----
+    _modView(m, forAdmin) { return { id: m.id, body: m.body, createdAt: m.at, readAt: m.read_at || null, fromAdmin: m.role === 'admin', mine: forAdmin ? m.role === 'admin' : m.role === 'user' }; },
+    async modMessages() {
+      const u = me();
+      const rows = db.modMessages.filter(m => m.user_id === u.id);
+      const unread = rows.filter(m => m.role === 'admin' && !m.read_at).length;
+      rows.forEach(m => { if (m.role === 'admin' && !m.read_at) m.read_at = now(); });
+      save();
+      return { messages: rows.map(m => this._modView(m, false)), unread };
+    },
+    async modUnread() {
+      const u = me();
+      const rows = db.modMessages.filter(m => m.user_id === u.id);
+      return { unread: rows.filter(m => m.role === 'admin' && !m.read_at).length, hasThread: rows.length > 0 };
+    },
+    async sendModMessage(body) {
+      const u = me();
+      body = String(body || '').trim().slice(0, 2000);
+      if (!body) throw err(400, 'Write a message first.');
+      if (!db.modMessages.some(m => m.user_id === u.id && m.role === 'admin')) throw err(403, 'The Fumble team has not messaged you.');
+      const m = { id: db.nextMod++, user_id: u.id, sender_id: u.id, role: 'user', body, at: now(), read_at: null };
+      db.modMessages.push(m); save();
+      return { message: this._modView(m, false) };
+    },
+
+    // ---- admin (preview) ----
+    _admin() { const u = me(); if (!u.is_admin) throw err(403, 'Admins only.'); return u; },
+    async _adminUserView(u) {
+      const st = this._inviteStats(u);
+      const inviter = u.invited_by_user_id ? userById(u.invited_by_user_id) : null;
+      return Object.assign(await publicProfile(u), {
+        email: u.email, name: u.display_name, birthdate: u.birthdate, location: u.city, preferences: S.parsePrefs(u.prefs),
+        isAdmin: !!u.is_admin, isDemo: !!u.is_demo, invitedByUserId: u.invited_by_user_id || null, invitedByName: inviter ? inviter.display_name : null,
+        inviteQuota: u.is_admin ? null : st.quota, invitesUnlimited: !!u.is_admin, invitesRemaining: st.remaining,
+        invitedCount: db.users.filter(x => x.invited_by_user_id === u.id).length,
+        createdAt: u.created_at, matchCount: db.matches.filter(m => m.a === u.id || m.b === u.id).length,
+        messageCount: db.messages.filter(m => m.sender_id === u.id).length,
+        modUnread: db.modMessages.filter(m => m.user_id === u.id && m.role === 'user' && !m.read_at).length, suspended: false,
+      });
+    },
+    async adminUsers(q) {
+      this._admin();
+      q = String(q || '').trim().toLowerCase();
+      const users = [];
+      for (const u of [...db.users].sort((a, b) => b.id - a.id)) {
+        if (q && ![u.email, u.display_name, u.city].some(v => String(v || '').toLowerCase().includes(q))) continue;
+        users.push(await this._adminUserView(u));
+      }
+      return { users, total: db.users.length };
+    },
+    async adminUser(id) {
+      this._admin();
+      const u = userById(id);
+      if (!u) throw err(404, 'User not found.');
+      return { user: await this._adminUserView(u), invites: db.invites.filter(i => i.created_by_user_id === u.id).map(i => this._inviteView(i)),
+        invited: db.users.filter(x => x.invited_by_user_id === u.id).map(x => ({ id: x.id, displayName: x.display_name, joinedAt: x.created_at })),
+        modMessages: db.modMessages.filter(m => m.user_id === u.id).map(m => this._modView(m, true)), matches: [] };
+    },
+    async adminGrantInvites(id, body) {
+      this._admin();
+      const u = userById(id);
+      if (!u) throw err(404, 'User not found.');
+      body = body || {};
+      if (body.quota !== undefined) u.invite_quota = Math.max(0, Number(body.quota) || 0);
+      if (body.add) u.invite_quota = (u.invite_quota == null ? 5 : u.invite_quota) + Number(body.add);
+      let created = null;
+      if (body.createCode || (!body.add && body.quota === undefined)) {
+        const i = { id: db.nextInvite++, code: this._newCode(), created_by_user_id: u.id, used_by_user_id: null, created_at: now(), used_at: null, revoked_at: null };
+        db.invites.push(i); created = this._inviteView(i);
+      }
+      save();
+      return { user: await this._adminUserView(u), invite: created };
+    },
+    async adminCreateInvite() {
+      const a = this._admin();
+      const i = { id: db.nextInvite++, code: this._newCode(), created_by_user_id: a.id, used_by_user_id: null, created_at: now(), used_at: null, revoked_at: null };
+      db.invites.push(i); save();
+      return { invite: this._inviteView(i) };
+    },
+    async adminDeleteUser(id) {
+      const a = this._admin();
+      id = Number(id);
+      if (!userById(id)) throw err(404, 'User not found.');
+      if (id === a.id) throw err(400, 'You cannot delete your own account here.');
+      const matchIds = new Set(db.matches.filter(m => m.a === id || m.b === id).map(m => m.id));
+      db.messages = db.messages.filter(m => !matchIds.has(m.match_id));
+      db.matches = db.matches.filter(m => !matchIds.has(m.id));
+      db.swipes = db.swipes.filter(s => s.from !== id && s.to !== id);
+      db.modMessages = db.modMessages.filter(m => m.user_id !== id);
+      db.invites = db.invites.filter(i => !(i.created_by_user_id === id && !i.used_at));
+      db.users.forEach(u => { if (u.invited_by_user_id === id) u.invited_by_user_id = null; });
+      db.users = db.users.filter(u => u.id !== id);
+      save();
+      return { ok: true, deleted: id };
+    },
+    async adminMessages(id) {
+      this._admin();
+      const u = userById(id);
+      if (!u) throw err(404, 'User not found.');
+      const rows = db.modMessages.filter(m => m.user_id === u.id);
+      rows.forEach(m => { if (m.role === 'user' && !m.read_at) m.read_at = now(); });
+      save();
+      return { user: { id: u.id, displayName: u.display_name, email: u.email }, messages: rows.map(m => this._modView(m, true)) };
+    },
+    async adminSendMessage(id, body) {
+      const a = this._admin();
+      const u = userById(id);
+      if (!u) throw err(404, 'User not found.');
+      body = String(body || '').trim().slice(0, 2000);
+      if (!body) throw err(400, 'Write a message first.');
+      const m = { id: db.nextMod++, user_id: u.id, sender_id: a.id, role: 'admin', body, at: now(), read_at: null };
+      db.modMessages.push(m); save();
+      return { message: this._modView(m, true) };
     },
     deliverPending() {
       if (!db.pending || !db.pending.length) return;

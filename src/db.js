@@ -64,6 +64,53 @@ const MIGRATIONS = [
    CREATE INDEX IF NOT EXISTS messages_match ON messages(match_id, id);`,
 ];
 
+// Columns added after the first release. Added with ALTER TABLE only when missing, so
+// fresh databases and existing ones (SQLite file or Turso) both end up with the same schema.
+const ADDED_COLUMNS = [
+  ['users', 'invited_by_user_id', 'INTEGER'],
+  ['users', 'invite_quota', 'INTEGER NOT NULL DEFAULT 5'],
+  ['users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0'],
+  ['users', 'suspended', 'INTEGER NOT NULL DEFAULT 0'],
+];
+
+const LATER_TABLES = `
+   CREATE TABLE IF NOT EXISTS invites (
+     id INTEGER PRIMARY KEY,
+     code TEXT UNIQUE NOT NULL,
+     created_by_user_id INTEGER,
+     used_by_user_id INTEGER,
+     is_founder INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL,
+     used_at TEXT,
+     revoked_at TEXT
+   );
+   CREATE INDEX IF NOT EXISTS invites_creator ON invites(created_by_user_id);
+   CREATE TABLE IF NOT EXISTS mod_messages (
+     id INTEGER PRIMARY KEY,
+     user_id INTEGER NOT NULL,
+     sender_id INTEGER,
+     sender_role TEXT NOT NULL,
+     body TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     read_at TEXT
+   );
+   CREATE INDEX IF NOT EXISTS mod_messages_user ON mod_messages(user_id, id);
+   CREATE TABLE IF NOT EXISTS app_meta (
+     key TEXT PRIMARY KEY,
+     value TEXT NOT NULL
+   );`;
+
+async function addColumnIfMissing(db, table, column, decl) {
+  const cols = await db.all('PRAGMA table_info(' + table + ')');
+  if (cols.some(c => c.name === column)) return false;
+  try { await db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column + ' ' + decl); }
+  catch (e) {
+    // Another process may have added it between the check and the ALTER.
+    if (!/duplicate column/i.test(String(e && e.message))) throw e;
+  }
+  return true;
+}
+
 async function migrate(db) {
   await db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
   const row = await db.get('SELECT MAX(version) AS v FROM schema_migrations');
@@ -72,6 +119,9 @@ async function migrate(db) {
     await db.exec(MIGRATIONS[i]);
     await db.run('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', [i + 1, new Date().toISOString()]);
   }
+  // Idempotent upgrades, re-checked on every start.
+  await db.exec(LATER_TABLES);
+  for (const [t, c, d] of ADDED_COLUMNS) await addColumnIfMissing(db, t, c, d);
 }
 
 async function openSqlJs(file) {
@@ -132,4 +182,4 @@ async function openDb(opts = {}) {
   return db;
 }
 
-module.exports = { openDb, MIGRATIONS };
+module.exports = { openDb, MIGRATIONS, migrate };

@@ -224,3 +224,38 @@ details.settings summary { cursor: pointer; font-weight: 700; }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* invites, moderator thread and admin tools */
+.nav.nav-4 { grid-template-columns: repeat(4, 1fr); }
+.nav.nav-admin { grid-template-columns: repeat(5, 1fr); }
+.nav.nav-admin button, .nav.nav-4 button { font-size: 11px; }
+.panel { background: var(--surface, #fff); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-top: 12px; }
+.big-stat { font-size: 22px; font-weight: 800; color: var(--teal); margin-bottom: 4px; }
+.invitelist, .joinedlist { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 8px; }
+.invite { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; background: #fff; }
+.invite.revoked { opacity: .6; }
+.inv-main { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.inv-code { font-size: 17px; font-weight: 700; letter-spacing: .06em; }
+.inv-link { word-break: break-all; margin: 4px 0 8px; }
+.inv-actions { display: flex; gap: 8px; }
+.joinedlist li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.pill { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 99px; padding: 1px 8px; background: var(--teal-soft); color: var(--teal); vertical-align: middle; }
+.pill.used { background: #e6f7ef; color: #137a4b; }
+.pill.revoked { background: #f3f4f6; color: #6b7280; }
+.modavatar { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--teal-soft); font-size: 22px; flex: none; }
+.modavatar.small { width: 36px; height: 36px; font-size: 18px; }
+.modthread { border: 1px dashed var(--teal); }
+.msg .modlabel { display: block; font-size: 11px; font-weight: 700; opacity: .8; margin-bottom: 2px; }
+.msgs.modpreview { max-height: 320px; overflow-y: auto; min-height: 40px; padding: 8px 0; }
+.composer.inline { position: static; left: auto; transform: none; width: auto; max-width: none; display: flex; gap: 8px; padding: 8px 0 0; background: none; border: 0; box-shadow: none; }
+.composer.inline input { flex: 1; min-width: 0; width: auto; }
+.composer.inline .btn { flex: none; }
+.photostrip { display: flex; gap: 8px; overflow-x: auto; margin: 8px 0 12px; }
+.photostrip img { height: 140px; width: 110px; object-fit: cover; border-radius: 12px; flex: none; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 8px 0; }
+.kv dt { color: var(--muted); font-weight: 600; }
+.kv dd { margin: 0; word-break: break-word; }
+.row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.row label { margin: 0; }
+.btn.danger { background: #c0264b; color: #fff; border-color: #c0264b; }
+@media (min-width: 760px) { .composer.inline { position: static; } }

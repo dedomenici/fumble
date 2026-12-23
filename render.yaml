@@ -18,7 +18,7 @@ services:
         value: "20"
       - key: NODE_ENV
         value: production
-      - key: SITE_PASSWORD      # site-access gate password (defaults to the built-in one if unset)
+      - key: ADMIN_EMAIL        # comma-separated emails that become admins
         sync: false
       - key: GATE_SECRET        # signs the gate cookie
         generateValue: true

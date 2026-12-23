@@ -15,15 +15,8 @@ function check(name, ok) { console.log((ok ? '  ✔ ' : '  ✖ ') + name); if (!
 
 async function unlock(page, url) {
   await page.goto(url, { waitUntil: 'networkidle0' });
-  await page.waitForSelector('#gpw');
-  await page.type('#gpw', 'wrong-password');
-  await page.keyboard.press('Enter');
-  await page.waitForSelector('.gate .error');
-  check('gate rejects a wrong password', true);
-  await page.type('#gpw', 'intentionality');
-  await page.keyboard.press('Enter');
-  await page.waitForSelector('#authform');
-  check('gate opens with the right password', true);
+  await page.waitForSelector('#authform, #gpw');
+  check('no site password gate: landing page opens straight on login / sign-up', !(await page.$('#gpw')) && !!(await page.$('#authform')));
 }
 
 async function flow(browser, url, label, shots) {
@@ -42,6 +35,7 @@ async function flow(browser, url, label, shots) {
   await page.type('#aname', 'Casey');
   await page.type('#aemail', email);
   await page.type('#apw', 'Purple-Kettle-42');
+  if (process.env.INVITE_CODE && !label.startsWith('Static') && await page.$('#ainvite')) await page.type('#ainvite', process.env.INVITE_CODE);
   await page.click('#authform button[type=submit]');
   await page.waitForSelector('#profileform');
   check('sign up leads to profile setup', true);
@@ -99,7 +93,7 @@ async function flow(browser, url, label, shots) {
   check('matches list shows matches (' + threads.join(', ') + ')', threads.length >= 2);
   await page.reload({ waitUntil: 'networkidle0' });
   await page.waitForSelector('.nav');
-  check('still logged in and past the gate after reload', !(await page.$('#gpw')));
+  check('still logged in after reload', !(await page.$('#gpw')) && !(await page.$('#authform')));
   await page.click('.nav button[data-view=discover]');
   await page.waitForSelector('.deck .card.top, .empty');
   if (await page.$('#btnpass')) {
@@ -111,9 +105,58 @@ async function flow(browser, url, label, shots) {
   if (shots) await page.screenshot({ path: path.join(OUT, shots + '-discover.png') });
   await page.click('.nav button[data-view=profile]');
   await page.waitForSelector('#profileform');
+  // Invites tab
+  await page.click('.nav button[data-view=invites]');
+  await page.waitForSelector('#newinvite');
+  await page.click('#newinvite');
+  await page.waitForSelector('.invite .inv-code');
+  const inv = await page.$eval('.invite', el => ({ code: el.querySelector('.inv-code').textContent, link: el.querySelector('.inv-link').textContent }));
+  check('invites: created an invite link (' + inv.code + ')', /invite=/.test(inv.link) && !!(await page.$('[data-copy]')));
+  check('invites: remaining count shown (' + (await page.$eval('#inviteleft', el => el.textContent)) + ')', /invites? left|Unlimited/.test(await page.$eval('#inviteleft', el => el.textContent)));
+  if (shots) await page.screenshot({ path: path.join(OUT, shots + '-invites.png'), fullPage: true });
+  let isAdminNow = !!(await page.$('.nav button[data-view=mod]'));
+  if (!isAdminNow) {
+    check('mod tab is hidden for non-admin users', true);
+    if (label.startsWith('Static')) {
+      // The demo login is the preview admin.
+      await page.click('.nav button[data-view=profile]');
+      await page.waitForSelector('#logout');
+      await page.click('#logout');
+      await page.waitForSelector('#authform');
+      await page.click('[data-tab=login]');
+      await page.waitForSelector('#demologin');
+      await page.click('#demologin');
+      await page.waitForSelector('.nav');
+      isAdminNow = !!(await page.$('.nav button[data-view=mod]'));
+      check('mod tab appears for the admin (demo) account', isAdminNow);
+    }
+  } else check('mod tab appears for the admin account', true);
+  if (isAdminNow) {
+    await page.click('.nav button[data-view=mod]');
+    await page.waitForSelector('.moduser');
+    const count = (await page.$$('.moduser')).length;
+    check('mod: user directory lists users (' + count + ')', count >= 5);
+    await page.type('#modsearch', 'maya');
+    await sleep(500);
+    check('mod: search filters the directory', (await page.$$('.moduser')).length === 1);
+    await page.click('.moduser');
+    await page.waitForSelector('#modsend');
+    check('mod: user detail shows email and profile', /@/.test(await page.$eval('#moddetail', el => el.textContent)));
+    await page.type('#modinput', 'Hello from the Fumble team.');
+    await page.click('#modsend button[type=submit]');
+    await page.waitForFunction(() => [...document.querySelectorAll('#modpreview .msg')].some(m => m.textContent.includes('Hello from the Fumble team')));
+    check('mod: admin sent a direct moderator message', true);
+    if (shots) await page.screenshot({ path: path.join(OUT, shots + '-mod.png'), fullPage: true });
+  }
+  await page.click('.nav button[data-view=profile]');
+  await page.waitForSelector('#logout');
   await page.click('#logout');
   await page.waitForSelector('#authform');
   check('log out returns to welcome', true);
+  await page.goto(url.replace(/\/$/, '/') + '?invite=' + encodeURIComponent(inv.code), { waitUntil: 'networkidle0' });
+  await page.waitForSelector('#ainvite');
+  check('?invite=CODE pre-fills the invite code on sign-up', (await page.$eval('#ainvite', el => el.value)) === inv.code);
+
   check('no JavaScript errors' + (errors.length ? ': ' + errors.join(' | ') : ''), errors.length === 0);
   await ctx.close();
 }

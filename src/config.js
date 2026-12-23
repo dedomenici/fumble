@@ -19,8 +19,8 @@ loadEnv();
 
 const brand = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'public', 'brand.json'), 'utf8'));
 
-// Site-access gate password: SITE_PASSWORD env overrides the default.
-const sitePassword = process.env.SITE_PASSWORD || 'intentionality';
+// Optional site-access gate. Off unless SITE_PASSWORD is set to a non-empty value.
+const sitePassword = String(process.env.SITE_PASSWORD || '').trim();
 
 module.exports = {
   brand,
@@ -35,6 +35,14 @@ module.exports = {
   // Signs the gate cookie; changing the password invalidates existing gate cookies.
   gateSecret: process.env.GATE_SECRET || '',
   gateToken: crypto.createHmac('sha256', process.env.GATE_SECRET || 'fumble-gate').update('gate:' + sitePassword).digest('hex'),
+  siteGateEnabled: !!sitePassword,
+  // Invite-only sign-up. Default on in production; REQUIRE_INVITE=true/false overrides.
+  requireInvite: process.env.REQUIRE_INVITE === 'true' ? true : process.env.REQUIRE_INVITE === 'false' ? false : process.env.NODE_ENV === 'production',
+  defaultInviteQuota: Number.isFinite(Number(process.env.DEFAULT_INVITE_QUOTA)) && process.env.DEFAULT_INVITE_QUOTA !== undefined && process.env.DEFAULT_INVITE_QUOTA !== '' ? Math.max(0, Math.floor(Number(process.env.DEFAULT_INVITE_QUOTA))) : 5,
+  // Comma-separated emails that become admins on sign-up / login (case-insensitive) and may sign up without an invite.
+  adminEmails: String(process.env.ADMIN_EMAIL || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
+  // One-time founder code: whoever signs up with it becomes an admin.
+  founderInviteCode: String(process.env.FOUNDER_INVITE_CODE || '').trim(),
   sessionDays: 90,
   maxPhotos: 5,
   maxPhotoBytes: 3 * 1024 * 1024,
@@ -47,5 +55,8 @@ module.exports = {
     photos: Number(process.env.RATE_LIMIT_PHOTOS) || 40,    // per user / 15 min
     messages: Number(process.env.RATE_LIMIT_MESSAGES) || 40, // per user / minute
     writes: Number(process.env.RATE_LIMIT_WRITES) || 120,   // per user / minute (swipes)
+    invites: Number(process.env.RATE_LIMIT_INVITES) || 20,  // per user / hour (creating invite codes)
+    modMessages: Number(process.env.RATE_LIMIT_MOD_MESSAGES) || 20, // per user / minute (mod thread replies)
+    admin: Number(process.env.RATE_LIMIT_ADMIN) || 60,      // per admin / minute (admin writes)
   },
 };
