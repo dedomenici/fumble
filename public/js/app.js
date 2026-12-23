@@ -317,8 +317,8 @@
         if (!$('#msgs').children.length && first) $('#msgs').innerHTML = '<p class="hint" style="text-align:center">You’re matched! Someone has to go first…</p>';
       } catch (e) { if (e.status === 404) { toast('Match not found.'); go('matches'); } }
     };
-    await load(true);
-    pollTimer = setInterval(() => { if (view === 'chat') load(false); }, 2500);
+    // Bind the composer before loading messages, so pressing Send on a slow connection
+    // can never fall through to a native form submit (which would reload the page).
     $('#composer').onsubmit = async e => {
       e.preventDefault();
       const input = $('#msginput'); const body = input.value.trim();
@@ -330,6 +330,8 @@
         append([r.message]);
       } catch (err) { toast(err.message); input.value = body; }
     };
+    await load(true);
+    pollTimer = setInterval(() => { if (view === 'chat') load(false); }, 2500);
   }
 
   // ---------- profile ----------
